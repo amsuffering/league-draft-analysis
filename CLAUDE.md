@@ -1,0 +1,62 @@
+# League Draft Analysis
+
+Predict the win probability of a League of Legends **pro draft** (picks/bans), then build a chess-engine-like live draft analyzer that recommends picks and bans. Personal project, built for fun and to work well. `design_notes.md` is the living design doc (decisions, results, open questions). Read it before changing direction, and update it when a decision or result changes.
+
+## Core decisions (don't re-litigate without the user)
+
+- **Draft evaluation is player-invariant.** Draft X vs. draft Y gets the same win probability regardless of who plays it. Team/player strength goes into *training* to absorb "good teams pick X" effects, then gets set equal at evaluation. Player ratings exist to serve this, not as a goal of their own.
+- **Architecture = "tablebase + search".** A fast, batched scorer for completed drafts (roles as input, reports data coverage), plus search over incomplete drafts. The endgame (after phase-2 bans: R4, B4+B5, R5) is small enough to solve exactly. Target concept is minimax; any pick-prediction model is only for pruning and is never team-specific.
+- **Fearless draft:** champions locked out by fearless count as extra bans. The single-game scorer doesn't change.
+- **All weights are learned.** Human choices are model structure only.
+
+## Status
+
+1. Done: pro data ingest (Oracle's Elixir 2016–2026, 100,298 games).
+2. Done: ratings + side baseline. **The bar to beat is 2026 walk-forward log loss 0.6184** (accuracy 64.9%, Brier 0.2150) with player Elo K=48 + blue side + first pick.
+3. In progress, separate effort: cross-league player ratings. See `prompts/player_ratings.md`. Plain Elo works fine *within* a league, which is most games.
+4. **Next: the draft model.** Champion-per-role strength + side + team-rating difference + a few low-rank pairwise (synergy/counter) terms, judged by how much it improves log loss over the baseline.
+5. Later: high-elo SoloQ priors, patch-to-patch strength tracking, endgame solver, early-draft search, patch-note priors.
+
+## Layout and commands
+
+Python 3.12 venv in `.venv/` (`pip install -r requirements.txt`). Run modules from the project root.
+
+| module | what it does | run |
+|---|---|---|
+| `draft_analysis/download.py` | Oracle's Elixir CSVs → `data/raw/oracles_elixir/` (Google Drive often quota-blocks this; the user downloads in the browser instead) | `.venv/bin/python -m draft_analysis.download` |
+| `draft_analysis/ingest.py` | raw CSVs → `data/processed/games.parquet`, one row per game with the full draft | `.venv/bin/python -m draft_analysis.ingest` (~1 min) |
+| `draft_analysis/ratings.py` | Elo / OpenSkill player ratings, game by game, no look-ahead | library |
+| `draft_analysis/baseline.py` | walk-forward ratings + side baseline, the number every model must beat | `.venv/bin/python -m draft_analysis.baseline` (~2.5 min) |
+| `draft_analysis/leagues.py` | home league per team-year, renamed-league lineage, tier-1 detection | library |
+| `draft_analysis/transfers.py` | league gaps from players who moved between leagues | `.venv/bin/python -m draft_analysis.transfers` |
+| `draft_analysis/levels.py` | league levels + global player rankings from Elo | `.venv/bin/python -m draft_analysis.levels` (~35 s) |
+| `draft_analysis/stat_ratings.py` | player ratings from lane stats at 15 min | `.venv/bin/python -m draft_analysis.stat_ratings` (~10 s) |
+
+`data/` is gitignored and fully rebuildable from the raw CSVs plus these scripts. `games.parquet` columns: game info (league, season, date, patch, playoffs, game_in_series), teams + ids, `blue_win`, `first_pick_side`, `{blue,red}_ban1..5` and `{blue,red}_pick1..5` in each team's own draft order, and `{blue,red}_{top,jng,mid,bot,sup}_{champion,player,player_id}`.
+
+## Data gotchas (all verified, don't rediscover)
+
+- **First pick is separate from side since 2026** (red had it in ~30% of 2026 games, 70%+ in LCK/LPL). Rebuild the draft order from `first_pick_side`, not side. Standard order relative to the first-pick team F and the other team S: bans F S F S F S, picks F S S F F S, bans S F S F, picks S F F S.
+- **Blue side wins ~53% every year. First pick has ~0 effect** once side is known.
+- `season` (Oracle's Elixir's `year`) is the competition season: fall qualifiers count toward the next year. **Use `date` for anything time-based.**
+- **Patch must be read as a string** ("13.10" ≠ "13.01").
+- `MISSING` player names (one shared fake id) are stored as empty.
+- Ingest drops self-contradictory games: remakes, pick lists from another game, champions both banned and picked.
+- About 8% of games lack pick order (mostly 2016 and 2023), but champions per role are always present.
+- **Key players by Oracle's Elixir player id** (stable through renames; 128 names are shared by different people). Fall back to name only when the id is missing.
+- Academy teams have their own team ids (T1 ≠ T1 Esports Academy).
+- **League renames** (`leagues.LEAGUE_LINEAGE`): EU LCS→LEC, NA LCS→LCS, LTA N→LCS, LTA S→CBLOL, CK→LCKC, LMS→PCS, OPL→LCO, LSPL→LDL, SLO→LVP SL. PCS/VCS/LJL kept their names but became tier 2 under LCP in 2025. LCP itself is new in 2025. LCP changes format again in 2027.
+- **Tier 1** = a league whose teams played at Worlds/MSI/First Stand. EWC counts as an international event for comparing leagues, but not for deciding tier, because it invites tier-2 teams (LFL).
+
+## Modeling rules
+
+- **Always split by time.** Train on the past, test on the future; refit monthly in the test period (`baseline.walk_forward`). Never use random splits. Tune hyperparameters on 2024–25 only, and leave 2026 untouched as the test set.
+- Report log loss (primary), accuracy, Brier score and calibration. Also report the subset of games between teams from different leagues: that's where rating mistakes show up.
+- Anything fit on all data (e.g. `levels.fit_league_levels`) leaks into predictions. Fine for rankings, not for evaluation, unless it's refit walk-forward.
+- Expect small effects. Most drafts land near 50/50, a single pick moves a few percent, and the value is in ranking picks.
+
+## Working with this user
+
+- They have one undergraduate ML class and strong League knowledge. **Technical terms are fine, but explain each one briefly the first time it appears** in a conversation or document (e.g. "log loss — the average penalty for predicted probabilities, lower is better"). After that, use it freely. Skip explaining the game. Use the user's league/player knowledge as a sanity check: when a result contradicts it, assume the system is wrong until shown otherwise.
+- **Keep every command under ~10 minutes and always wrap it in `timeout`.** Never wait on a process with `pgrep -f`/`pkill -f` patterns that also match the waiting command itself (a 13-minute hang happened this way). Prefer cached intermediates over re-rating 100k games repeatedly.
+- Commit only when asked. Match the existing code style: small modules, a docstring explaining *why*, no speculative features.
