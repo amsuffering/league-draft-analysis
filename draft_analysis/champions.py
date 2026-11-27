@@ -177,3 +177,43 @@ def matchup_pairs(games, cross_role=False):
     rows, keys, signs = np.concatenate(rows), np.concatenate(keys), np.concatenate(signs)
     names, col = np.unique(keys, return_inverse=True)
     return sp.csr_matrix((signs, (rows, col)), shape=(len(games), len(names))), names
+
+
+SOLOQ_GROUPS = ("master+", "diamond", "emerald", "platinum")
+
+
+def soloq_strength(games, soloq, pseudo=100):
+    """games x 4 (one column per SoloQ tier group): blue minus red summed SoloQ strength of the picked
+    champion-roles, on the game's patch, from SoloQ games played before the game's day only.
+
+    Strength = logit of the champion-role's SoloQ win rate on that patch, shrunk toward 50% with `pseudo` games
+    (a champion's teammates and opponents are close to random in SoloQ, so its raw win rate measures it). The
+    draft model gives each column its own learned weight, so how much SoloQ counts, and how much more high elo
+    counts, comes from the pro games. Pro games usually lag a patch by a week or more, so by then its SoloQ data
+    is plentiful. A pro game's day is its Oracle's Elixir date; SoloQ dates are UTC.
+    """
+    sides = [("blue", 1), ("red", 0)]
+    parts = []
+    for side, won in sides:
+        for r in ROLES:
+            parts.append(pd.DataFrame({"day": soloq.date.dt.floor("D").to_numpy(), "patch": soloq.patch.to_numpy(),
+                                       "grp": soloq.grp.to_numpy(), "cr": soloq[f"{side}_{r}_champion"].to_numpy() + "|" + r,
+                                       "win": soloq.blue_win.to_numpy() if won else 1 - soloq.blue_win.to_numpy()}))
+    slots = pd.concat(parts)
+    slots["key"] = slots.cr + "|" + slots.patch + "|" + slots.grp.astype(str)
+    daily = slots.groupby(["key", "day"]).win.agg(["sum", "size"]).reset_index()
+    daily[["k", "n"]] = daily.groupby("key")[["sum", "size"]].cumsum().to_numpy()
+    daily = daily.sort_values("day")
+
+    out = np.zeros((len(games), len(SOLOQ_GROUPS)))
+    day = games.date.dt.floor("D").to_numpy()
+    for side, sign in (("blue", 1.0), ("red", -1.0)):
+        for r in ROLES:
+            for g in range(len(SOLOQ_GROUPS)):
+                q = pd.DataFrame({"row": np.arange(len(games)), "day": day,
+                                  "key": games[f"{side}_{r}_champion"].fillna("").to_numpy() + "|" + r + "|"
+                                  + games.patch.fillna("").to_numpy() + "|" + str(g)}).sort_values("day")
+                m = pd.merge_asof(q, daily[["key", "day", "k", "n"]], on="day", by="key", allow_exact_matches=False)
+                k, n = m.k.fillna(0).to_numpy(), m.n.fillna(0).to_numpy()
+                out[m.row.to_numpy(), g] += sign * np.log((k + pseudo / 2) / (n - k + pseudo / 2))
+    return out
