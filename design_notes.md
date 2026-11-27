@@ -1,6 +1,6 @@
 # League Draft Analysis — Design Notes
 
-_Last updated: 2026-10-30. Living document from the initial brainstorm. Original idea: `initial.md`._
+_Last updated: 2026-11-26. Living document from the initial brainstorm. Original idea: `initial.md`._
 
 ## Goal
 
@@ -29,7 +29,7 @@ _Last updated: 2026-10-30. Living document from the initial brainstorm. Original
 - Store full detail at ingest even if v1 ignores it: full pick/ban order, side, patch, league, date, players, roles, game number in series, fearless flag. Re-scraping is the expensive part.
 - SoloQ limitations: player pick order isn't recorded (to verify), bans are simultaneous, roles are fixed before the draft. So SoloQ teaches composition value, not draft sequencing.
 - SoloQ collection is bottlenecked by the API rate limit, not compute. Possibly a ~$5/month server for 24/7 collection.
-- **Ingested so far:** Oracle's Elixir 2023–2026 → `data/processed/games.parquet`, one row per game (41,168 games). Draft order = each team's picks/bans in order + `first_pick_side`. ~92% of games have full pick order (most gaps are in 2023); the rest still have champions per role.
+- **Ingested so far:** Oracle's Elixir 2016–2026 → `data/processed/games.parquet`, one row per game (100,298 games). Draft order = each team's picks/bans in order + `first_pick_side`. ~92% of games have full pick order (most gaps are in 2016 and 2023); the rest still have champions per role.
 - Oracle's Elixir quirks:
   - `year` is the competition season (fall qualifiers count toward the next year) — stored as `season`. Use `date` for anything time-based.
   - Patch must be read as a string ("13.10" ≠ "13.01").
@@ -68,6 +68,39 @@ _Last updated: 2026-10-30. Living document from the initial brainstorm. Original
   - Caveats: the tier-2 rule is passed partly by construction (tier-2 leagues get no global placement, only within-league ranks). Lane stats measure the first 15 minutes only (Faker isn't top 25), and they're champion-dependent (lane bullies inflate them). Not yet tested as a prediction feature.
   - Tried and dropped: a joint regression (league offsets + player skills) — tier-2 leagues came out as strong as their tier 1, because career growth and weak transfer links confounded it.
   - Not yet: league levels are fit on all data (fine for rankings, leaks for prediction). Using them in the baseline needs a walk-forward fit. Levels are one number per league, not per year.
+- **Joint ("whole-history") ratings (2026-11-26, `python -m draft_analysis.joint_ratings [--no-lanes]`) — big prediction win, but individual rankings still fail the rules, and the data can't fix them.** Instead of one update per game (Elo), every game is fit at once, so cross-league games, transfers and a rookie's later results inform all ratings on one scale. Fit by MAP (the most likely ratings given the games and the priors), refit every day in the test period on earlier days only. Rules:
+  1. skill[player, month]; team = mean of 5; P(blue wins) = sigmoid(side + blue − red).
+  2. Each player's skill minus their debut league's average is an Ornstein–Uhlenbeck process (a random walk pulled back toward that average; time constant 10 years, spread 2.5 logits ≈ 430 points). Rookies start at their debut league's learned average (spread 1.8 logits). Changing league adds a little drift.
+  3. Optional lane stats (gold/XP/CS diff at 15 vs the lane opponent, scaled within role): lane score = a_role × (skill + style − opponent's skill − style) + noise. a_role and the noise are regressed on pre-2024 games against a wins-only fit on those games (a ≈ 0.11–0.13 per logit, 0.07 for supports). `style` is a per-player offset for lane stats that don't win games. A champion × role × year term takes the lane advantage that comes from the champion (added after the decision below).
+  4. Settings tuned on 2024–25 walk-forward log loss only (weekly refits for speed).
+  - Results, 2026 (monthly logistic recalibration as in baseline.py):
+
+    | ratings | accuracy | log loss | Brier | cross-league log loss (1,051 games) |
+    |---|---|---|---|---|
+    | Elo K=48 (old bar) | 0.649 | 0.6184 | 0.2150 | 0.6131 |
+    | joint, wins only (A) | 0.660 | **0.6073** | 0.2105 | **0.5777** |
+    | joint + lane stats + champion lane terms (B, final) | 0.670 | **0.5969** | 0.2063 | **0.5655** |
+
+    Gains hold in every slice: tier-1 vs tier-1 at internationals (291 games) 0.652 → 0.612 (A) / 0.605 (B); tier-1 vs other leagues (172) 0.648 → 0.622 / 0.602; same-league games 0.619 → 0.611 / 0.600 (B slices from a run with slightly different lane coefficients, overall 0.5964). Calibration is as good as Elo's (worst bucket off by ~3.5 points).
+  - **League table passes check 3 in both:** A: LCK 0, LPL −107, LEC −182, LCS −251, LCKC −308, LFL −342, LCP −343, CBLOL −355, NACL −658. B (final): LCK 0, LPL −104, LEC −226, LCS −304, LCKC −320, LCP −375, CBLOL −433, LFL −445. Every tier-2 league is below its tier 1. No hand-set levels, nothing fit on all data before scoring.
+  - Galions vs T1 Academy (WSCI, lost 1–3): Elo said 69%, A 44%, B 33%. B puts Galions roughly level with LEC teams (they went 5–4 vs LEC sides at EWC), which matches their results.
+  - **Individual rankings fail checks 1–2 in both, in opposite ways** (cross-role ranks, B before champion terms). A: Faker #1 (+476), Rich (LCKC) #2, Chovy #8, Canyon #30, Keria #199. B: Kiin, Chovy, Peyz on top, Thayger (LFL) #4, YSKM (PCS) #9, Canyon #14, Faker #32, Keria #86.
+  - **Why: individuals are barely identified.** Posterior sd per player (Laplace approximation: the curvature of the fit around its best value) is ~260–330 points with wins only and ~160 with lane stats, against a ~400-point spread among the top 25. Team strength is tight; the split inside a team isn't. Win/loss can't separate teammates at all, so the prior decides. Lane stats separate them but only measure the first 15 minutes, and they favour lane bullies over passive or late-game players (Faker's lane score in LCK 2026 is −0.26, Thayger's in EM 2026 is +0.91).
+  - **Role levels aren't identified at all.** Every team fields one player per role, so shifting every support up and everyone else down changes no prediction. Unnormalized, B put supports ~200–290 below other roles in LCK/LEC/LCS (they absorb whatever the better-measured roles leave over). So **players are ranked only within role** (relative to the role's 2026 LCK average). League levels don't need a convention: every league has one player per role per game.
+  - Tried and dropped:
+    - Plain random walk instead of Ornstein–Uhlenbeck: prior range grows with career length, so the longest-tenured player on a strong team absorbs its success (Faker +200 over #2, Keria #142). Worse 2024–25 loss (0.6220 vs 0.6198 before the debut-spread tuning).
+    - "Teammates are similar" prior (pull each team-month's players toward their average): worse prediction (0.6148 vs 0.6114 with lanes, 0.6286 vs 0.6198 without) and squashed league gaps (whole Galions roster top 12). The penalty repeats every month a roster stays together, so it forces long-stable teammates almost equal.
+    - Ranking by a 95% lower bound (mean − 1.64 sd): every player's sd is similar, so it barely reorders anything. Thayger stays #4.
+    - Larger lane-style offsets (sd 2) or lane weight 2: worse prediction, rankings unchanged in character.
+  - Checked, not a problem: lane score vs rating difference is close to linear (slope 0.10–0.14 across the range) and similar in cross-league games. There's a small blue-side lane bonus (+0.02) not modelled. Lane residuals share a per-game component (sd 0.23, correlation 0.07; the jungler's correlates 0.12–0.16 with every lane), also not modelled.
+  - **Decision (Arvind, 2026-11-26): B (with lane stats) feeds the draft model.** Champion contamination: past lane stats depend on past champions, so a player with a lane-bully pool got an inflated rating, the confounding the draft model is meant to remove. (A isn't clean either: past wins also depend on past champions. That part goes away when the draft model fits champion effects jointly with the ratings.) Fixed for lanes with a champion × role × year lane-strength term (prior sd 0.3 lane-sd units; 0.1 tied):
+    - Prediction-neutral: 2024–25 tuning loss 0.6093 → 0.6083 (static per champion 0.6086), 2026 unchanged (0.5969 overall, 0.5655 cross-league).
+    - Effects look right (2025–26, sd 0.21 vs 0.85 for a player's lane score): top Irelia/Varus/Kennen/Nidalee win lane, Shen/Ornn/Maokai lose it. Jungle Zyra/Jayce/Zed ahead and Ivern/Maokai/Skarner/Sejuani behind (farm, not ganks). Bot Draven/Caitlyn/MF ahead, Senna/Smolder behind. Supports: mage supports ahead of tanks.
+    - Real contamination: for players with 50+ lanes since 2025, rating change vs their champion pool's lane strength correlates −0.35. Typical shift 41 points, up to ~200 (farm junglers Agurin, Norwegian down).
+  - **Within-role rankings (B, final), relative to the role's 2026 LCK average:** top Kiin, Zeus, Morgan, Burdol, YSKM (PCS)…; jng Thayger (LFL) +250±177, Lucid +234±156, Canyon +175±155, Inspired, Cuzz…; mid Chovy +378, Zeka, Caps, Knight, kyeahoo, Creme, Faker #7…; bot Peyz, Smash, Ruler, Taeyoon, Diable…; sup Meiko, Aether (LAS), ON, Delight, Kael… (Keria not top 10). Uncertainty doesn't shrink relative to the role average (still ~150–200): almost none of it is shared by the role, it's the split between teammates. Top-10s within a role are mostly within one sd of each other.
+  - LPL has lane stats for only ~25% of 2024+ games (LDL none), so LPL players' ratings lean on wins more than other leagues'.
+  - **Decision (Arvind, 2026-11-26): player rankings, if shown at all, are split by role and probably by league.** They're a by-product, not a draft-model input: the draft model uses each team's strength (mean of its 5 players' ratings before the game), which is well determined. The individual split only matters when a lineup is new (players from different teams) or in a later team-aware mode. `joint_ratings.py` still prints cross-league within-role lists.
+  - Thayger under Elo vs here: Elo #9, A #52, B #4 (lane dominance at EM).
 - **Champion strength across sources:** shared strength + learned per-source offset (e.g. a pro offset). Pro offsets are expected to be fairly stable across patches (Azir/Kalista-type champions).
 - **Presence (pick + ban rate)** is a strength signal, especially in pro. The strongest champions get banned, so their win rate when picked is a biased sample.
 - **Side (blue/red)** term, varying by patch.
@@ -100,12 +133,12 @@ _Last updated: 2026-10-30. Living document from the initial brainstorm. Original
   |---|---|---|---|
   | coin flip | — | 0.6931 | 0.2500 |
   | side + first pick | 0.535 | 0.6909 | 0.2489 |
-  | ratings + side + first pick | **0.645** | **0.6231** | **0.2170** |
+  | ratings + side + first pick | **0.649** | **0.6184** | **0.2150** |
 
   - Blue side wins 53.1–53.5% every year, regardless of who had first pick. First pick's coefficient is ~0, even after 2026 separated it from side.
   - Calibration is good at the extremes; slightly overconfident in the 40–60% range (worst bucket: predicted 43%, actual 38%).
   - Known limits: everyone starts at 1500, so leagues are only linked through international events; no rating decay between seasons.
-  - **This is the number the draft model has to beat: log loss 0.6231 on 2026.**
+  - Elo bar: log loss 0.6184 on 2026. **Superseded (2026-11-26) by joint ratings with lane stats: 0.5969 overall, 0.5655 cross-league.** That's the number the draft model has to beat.
 - Expectation: most drafts land near 50/50 and a single pick moves things by a few %. The value is in ranking picks, not big swings.
 
 ## Build order

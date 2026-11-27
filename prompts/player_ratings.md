@@ -1,5 +1,7 @@
 # Prompt: cross-league player ratings
 
+**Status: done (2026-11-26).** Result: `draft_analysis/joint_ratings.py`, written up under "Joint ratings" in `design_notes.md`. Kept for the record.
+
 Paste this into a fresh session. Read `CLAUDE.md` and the "Global player ratings" / "Lane-stat ratings" parts of `design_notes.md` first.
 
 ---

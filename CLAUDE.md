@@ -12,8 +12,8 @@ Predict the win probability of a League of Legends **pro draft** (picks/bans), t
 ## Status
 
 1. Done: pro data ingest (Oracle's Elixir 2016–2026, 100,298 games).
-2. Done: ratings + side baseline. **The bar to beat is 2026 walk-forward log loss 0.6184** (accuracy 64.9%, Brier 0.2150) with player Elo K=48 + blue side + first pick.
-3. In progress, separate effort: cross-league player ratings. See `prompts/player_ratings.md`. Plain Elo works fine *within* a league, which is most games.
+2. Done: ratings + side baseline. **The bar to beat is 2026 walk-forward log loss 0.5969** (accuracy 67.0%, Brier 0.2063; cross-league 0.5655) with joint ratings + lane stats (`joint_ratings.py`) + blue side + first pick. Player Elo K=48 got 0.6184.
+3. Done (2026-11-26): cross-league player ratings. Joint ratings with lane stats feed the draft model (user's decision). Lane stats carry a champion × role × year term so ratings don't absorb champion pools. League levels pass the sanity checks. Individual rankings are within role only, with ~±160-point uncertainty from splitting credit between teammates, which this data can't resolve (design_notes "Joint ratings").
 4. **Next: the draft model.** Champion-per-role strength + side + team-rating difference + a few low-rank pairwise (synergy/counter) terms, judged by how much it improves log loss over the baseline.
 5. Later: high-elo SoloQ priors, patch-to-patch strength tracking, endgame solver, early-draft search, patch-note priors.
 
@@ -31,6 +31,7 @@ Python 3.12 venv in `.venv/` (`pip install -r requirements.txt`). Run modules fr
 | `draft_analysis/transfers.py` | league gaps from players who moved between leagues | `.venv/bin/python -m draft_analysis.transfers` |
 | `draft_analysis/levels.py` | league levels + global player rankings from Elo | `.venv/bin/python -m draft_analysis.levels` (~35 s) |
 | `draft_analysis/stat_ratings.py` | player ratings from lane stats at 15 min | `.venv/bin/python -m draft_analysis.stat_ratings` (~10 s) |
+| `draft_analysis/joint_ratings.py` | joint player ratings (all games at once, lane stats with champion terms), daily walk-forward test, league levels, within-role rankings with uncertainty | `.venv/bin/python -m draft_analysis.joint_ratings [--no-lanes]` (~8 min / ~3 min, 8 processes) |
 
 `data/` is gitignored and fully rebuildable from the raw CSVs plus these scripts. `games.parquet` columns: game info (league, season, date, patch, playoffs, game_in_series), teams + ids, `blue_win`, `first_pick_side`, `{blue,red}_ban1..5` and `{blue,red}_pick1..5` in each team's own draft order, and `{blue,red}_{top,jng,mid,bot,sup}_{champion,player,player_id}`.
 
