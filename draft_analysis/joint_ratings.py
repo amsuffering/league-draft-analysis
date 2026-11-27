@@ -139,14 +139,21 @@ class Model:
     """Parameters: [skill per player-month (P), debut-league averages (L), lane style per player (NP),
     champion lane strength per champion and role (NC), side]."""
 
-    def __init__(self, idx, lanes=None, coef=None, lane_weight=LANE_WEIGHT, sigma_style=SIGMA_STYLE, sigma_champ=SIGMA_CHAMP):
+    def __init__(self, idx, lanes=None, coef=None, lane_weight=LANE_WEIGHT, sigma_style=SIGMA_STYLE, sigma_champ=SIGMA_CHAMP,
+                 cs=None, sigma_draft=None, draft_revert=None, draft_jump=0.0, extra=()):
         self.idx = idx
         P, L = idx.P, len(idx.leagues)
         NP = len(idx.debut) if lanes is not None else 0
         champs = pd.Index(sorted(set(lanes.champ) | set(lanes.opp_champ))) if lanes is not None and sigma_champ else pd.Index([])
         NC = len(champs)
         self.champs = champs
-        N = P + L + NP + NC + 1
+        S = cs.S if cs is not None else 0  # champion-role strength per patch in the win equation (champions.py)
+        # extra: more draft terms as (games x K matrix, prior sd), blue - red, one learned weight per column
+        # (presence features, matchup pairs; draft_model.py)
+        self.X = sp.hstack([sp.csr_matrix(X) for X, _ in extra]).tocsr() if extra else None
+        K = self.X.shape[1] if extra else 0
+        self.cs, self.draft0 = cs, P + L + NP + NC
+        N = P + L + NP + NC + S + K + 1
         T = len(idx.tr_from)
         league_of_col = np.repeat(idx.debut_league, np.diff(np.r_[idx.debut, P]))
 
@@ -160,11 +167,29 @@ class Model:
         B = sp.csr_matrix((np.r_[np.ones(nd), -np.ones(nd)], (np.r_[np.arange(nd), np.arange(nd)], np.r_[idx.debut, P + idx.debut_league])),
                           shape=(nd, N))
         self.quad = [(D, wD), (B, np.full(nd, 1 / SIGMA_DEBUT ** 2))]  # prior terms 0.5 * w * (M @ theta)^2
-        self.ridge = np.r_[np.zeros(P), np.full(L, 1 / SIGMA_LEAGUE ** 2), np.full(NP, 1 / sigma_style ** 2), np.full(NC, 1 / (sigma_champ or 1) ** 2), 0.0]
-        self.band = np.zeros((3, P))  # each player's month chain is tridiagonal: used as the CG preconditioner
+        self.ridge = np.r_[np.zeros(P), np.full(L, 1 / SIGMA_LEAGUE ** 2), np.full(NP, 1 / sigma_style ** 2), np.full(NC, 1 / (sigma_champ or 1) ** 2),
+                           np.zeros(S), *[np.full(sp.csr_matrix(X).shape[1], 1 / sd ** 2) for X, sd in extra], 0.0]
+        self.band = np.zeros((3, N))  # each player's month chain is tridiagonal: used as the CG preconditioner
         self.band[0, idx.tr_to] = -wD * phi
         self.band[2, idx.tr_from] = -wD * phi
-        self.A = sp.hstack([idx.A, sp.csr_matrix((idx.A.shape[0], L + NP + NC)), np.ones((idx.A.shape[0], 1))]).tocsr()
+        blocks = [idx.A, sp.csr_matrix((idx.A.shape[0], L + NP + NC))]
+        if S:
+            # Each champion-role's strength over patches is an Ornstein-Uhlenbeck chain around 0 (stationary sd
+            # sigma_draft, time constant draft_revert patches), so few games on one patch borrow from its neighbours.
+            # The whole chain shifts by its long-run average when that is what the games say.
+            c0, n_tr = self.draft0, len(cs.tr_from)
+            phi_c = np.exp(-cs.tr_patches / draft_revert)
+            w_c = 1 / (sigma_draft ** 2 * (1 - phi_c ** 2) + draft_jump ** 2 * cs.tr_changed)  # reworks can jump
+            r = np.arange(n_tr)
+            Dc = sp.csr_matrix((np.r_[np.ones(n_tr), -phi_c], (np.r_[r, r], np.r_[c0 + cs.tr_to, c0 + cs.tr_from])), shape=(n_tr, N))
+            self.quad.append((Dc, w_c))
+            self.ridge[c0 + cs.first] = 1 / sigma_draft ** 2
+            self.band[0, c0 + cs.tr_to] = -w_c * phi_c  # the chains are tridiagonal too
+            self.band[2, c0 + cs.tr_from] = -w_c * phi_c
+            blocks.append(cs.W)
+        if K:
+            blocks.append(self.X)
+        self.A = sp.hstack(blocks + [np.ones((idx.A.shape[0], 1))]).tocsr()
 
         self.lane_game = np.zeros(0, int)
         if lanes is not None:
@@ -201,11 +226,11 @@ class Model:
             return AT @ (w * (A @ v)) + sum(MT @ (wq * (M @ v)) for M, MT, _, wq, _ in quad) + self.ridge * v
 
         diag = A2T @ w + sum(M2T @ wq for _, _, M2T, wq, _ in quad) + self.ridge + 1e-9
-        P, N = self.idx.P, len(theta)
+        N = len(theta)
         ab = self.band.copy()
-        ab[1] = diag[:P]
+        ab[1] = diag
         H = LinearOperator((N, N), matvec=hv)
-        M = LinearOperator((N, N), matvec=lambda v: np.r_[solve_banded((1, 1), ab, v[:P], check_finite=False), v[P:] / diag[P:]])
+        M = LinearOperator((N, N), matvec=lambda v: solve_banded((1, 1), ab, v, check_finite=False))
         return p, H, M
 
     def fit(self, n_train, tol=1e-3, max_newton=30):
@@ -244,6 +269,16 @@ class Model:
         """Rating difference (blue - red, logits, without the side term) for games `rows`."""
         return self.idx.A[rows] @ self.theta[:self.idx.P]
 
+    def predict_draft(self, rows):
+        """The draft's contribution (blue - red champion-role strengths, logits) for games `rows`."""
+        S = self.cs.S if self.cs is not None else 0
+        out = np.zeros(len(rows))
+        if S:
+            out += self.cs.W[rows] @ self.theta[self.draft0:self.draft0 + S]
+        if self.X is not None:
+            out += self.X[rows] @ self.theta[self.draft0 + S:-1]
+        return out
+
     @property
     def side(self):
         return self.theta[-1]
@@ -260,27 +295,29 @@ _POOL = {}
 
 def _walk_chunk(cuts):
     with threadpool_limits(1):  # 8 processes x many BLAS threads made it 10x slower
-        model = Model(_POOL["idx"], _POOL["lanes"], _POOL["coef"])
+        model = Model(_POOL["idx"], _POOL["lanes"], _POOL["coef"], **_POOL["kwargs"])
         out = []
         for a, b in zip(cuts[:-1], cuts[1:]):
             model.fit(a)
-            out.append((np.arange(a, b), model.predict(np.arange(a, b))))
+            rows = np.arange(a, b)
+            out.append((rows, model.predict(rows), model.predict_draft(rows), np.full(b - a, model.side)))
         return out
 
 
-def walk_forward_diffs(idx, lanes=None, coef=None, start=WARMUP_END, procs=8):
-    """Rating difference for every game from `start` on, each from a fit on all games of earlier days."""
+def walk_forward_diffs(idx, lanes=None, coef=None, start=WARMUP_END, end=None, freq="D", procs=8, **kwargs):
+    """For every game from `start` (to `end`) on, from a fit on all games of earlier days (or weeks, freq="W"):
+    rating difference, draft difference (0 without champion terms) and the fitted side term."""
     dates = pd.Series(idx.date)
-    day = dates[dates >= start].dt.floor("D")
-    cuts = list(day.index[(day != day.shift()).to_numpy()]) + [len(dates)]
+    period = dates[(dates >= start) & (dates < (end or "2100"))].dt.to_period(freq)
+    cuts = list(period.index[(period != period.shift()).to_numpy()]) + [period.index[-1] + 1]
     bounds = np.linspace(0, len(cuts) - 1, procs + 1).round().astype(int)
-    _POOL.update(idx=idx, lanes=lanes, coef=coef)
+    _POOL.update(idx=idx, lanes=lanes, coef=coef, kwargs=kwargs)
     with get_context("fork").Pool(procs) as pool:
         chunks = pool.map(_walk_chunk, [cuts[bounds[i]:bounds[i + 1] + 1] for i in range(procs)])
-    diff = np.full(len(dates), np.nan)
-    for rows, d in (x for chunk in chunks for x in chunk):
-        diff[rows] = d
-    return diff
+    out = np.full((3, len(dates)), np.nan)
+    for rows, *vals in (x for chunk in chunks for x in chunk):
+        out[:, rows] = vals
+    return out
 
 
 def rankings(model, top=10):
@@ -358,7 +395,7 @@ def main():
         lanes = lane_matchups(idx)
         coef = lane_coefficients(idx, lanes)
         print("lane coefficients (a, noise sd):", {k: tuple(round(x, 3) for x in v) for k, v in coef.items()})
-    diff = walk_forward_diffs(idx, lanes, coef)
+    diff = walk_forward_diffs(idx, lanes, coef)[0]
     print(f"walk-forward done ({time.time() - t:.0f}s)")
 
     X = features(games, {"elo": pregame_ratings(games, 48)})

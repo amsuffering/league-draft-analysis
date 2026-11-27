@@ -1,0 +1,220 @@
+"""Draft model v1: champion x role strength per patch plus presence, fit jointly with the player ratings.
+
+Why jointly: past wins depend on past champions, so ratings fit without champion terms absorb champion strength
+("good teams pick X", "players who spam strong picks look good"). Fitting both in one model splits each win
+between the players and the champions directly. The champion terms live in joint_ratings.Model (win equation)
+and champions.py (one strength per champion-role-patch, chained over patches; pick and ban rates from earlier
+days, fearless-aware, with one learned weight each, of either sign: high presence may well mean weak, since
+pros don't always draft well).
+
+Usage:
+    python -m draft_analysis.draft_model tune --sigma 0.1 0.2 --revert 20 80   # 2024-25, weekly refits
+    python -m draft_analysis.draft_model test --sigma 0.2 --revert 40          # 2026, daily refits
+    python -m draft_analysis.draft_model champions --sigma 0.2 --revert 40     # strongest/weakest per role now
+Walk-forward outputs are cached in data/walk_forward/ (a full daily run takes ~8+ minutes).
+"""
+import argparse
+import itertools
+import time
+
+import numpy as np
+import pandas as pd
+
+from draft_analysis.baseline import TEST_START, WARMUP_END, features, log_loss, scores, walk_forward
+from draft_analysis.champions import ChampionStates, matchup_pairs, presence
+from draft_analysis.ingest import ROLES
+from draft_analysis.joint_ratings import Games, Model, lane_coefficients, lane_matchups, walk_forward_diffs
+from draft_analysis.leagues import home_leagues
+from draft_analysis.paths import PROCESSED_DIR
+
+CACHE = PROCESSED_DIR.parent / "walk_forward"
+
+
+def setup():
+    games = pd.read_parquet(PROCESSED_DIR / "games.parquet")
+    idx = Games(games)
+    lanes = lane_matchups(idx)
+    coef = lane_coefficients(idx, lanes)
+    return games, idx, lanes, coef, ChampionStates(games, reworks=False), ChampionStates(games)
+
+
+def presence_features(games, half_life):
+    """Blue minus red: summed pick rate and summed ban rate of each team's five champions (champions.presence)."""
+    pick, ban = presence(games, half_life)
+    return np.stack([pick[:, :5].sum(1) - pick[:, 5:].sum(1), ban[:, :5].sum(1) - ban[:, 5:].sum(1)], 1)
+
+
+def model_kwargs(ctx, sigma, revert, half_life=0, lane_sd=0, cross_sd=0, jump=None):
+    """sigma=0: no champion-patch chains. half_life=0: no presence terms (1 = prior sd of their weights).
+    lane_sd / cross_sd: prior sd of lane / cross-role matchup pairs, 0 = off.
+    jump: None = ignore reworks; else reworks cut chains ("new") or allow a jump of this sd ("changed")."""
+    games, cs = ctx[0], ctx[4 if jump is None else 5]
+    kw = dict(cs=cs, sigma_draft=sigma, draft_revert=revert, draft_jump=jump or 0.0) if sigma else {}
+    kw["extra"] = []
+    if half_life:
+        kw["extra"].append((presence_features(games, half_life), 1.0))
+    for sd, cross in ((lane_sd, False), (cross_sd, True)):
+        if sd:
+            kw["extra"].append((matchup_pairs(games, cross)[0], sd))
+    return kw
+
+
+def cached_walk(ctx, sigma, revert, half_life, freq, end=None, lane_sd=0, cross_sd=0, jump=None):
+    """(rating diff, draft diff, side) per game from a walk-forward run."""
+    tag = "".join(f"_{k}{v}" for k, v in (("h", half_life), ("l", lane_sd), ("x", cross_sd)) if v) + (f"_rw{jump}" if jump is not None else "")
+    path = CACHE / f"{freq}_{end or 'all'}_s{sigma}_r{revert}{tag}.npz"
+    if path.exists():
+        return np.load(path)["out"]
+    idx, lanes, coef = ctx[1:4]
+    t = time.time()
+    out = walk_forward_diffs(idx, lanes, coef, end=end, freq=freq, **model_kwargs(ctx, sigma, revert, half_life, lane_sd, cross_sd, jump))
+    print(f"  walk-forward {path.stem}: {time.time() - t:.0f}s")
+    CACHE.mkdir(parents=True, exist_ok=True)
+    np.savez(path, out=out)
+    return out
+
+
+def sigmoid(x):
+    return 1 / (1 + np.exp(-x))
+
+
+def tune(ctx, sigmas, reverts, half_lives, lane_sds, cross_sds, jumps):
+    """Raw model log loss (sigmoid(side + ratings + draft), no recalibration) on 2024-25, weekly refits."""
+    games = ctx[0]
+    m = ((games.date >= WARMUP_END) & (games.date < TEST_START)).to_numpy()
+    y = games.blue_win.to_numpy()[m]
+    settings = [(0, 0, 0, 0, 0, None)] + list(itertools.product(sigmas, reverts, half_lives, lane_sds, cross_sds, jumps))
+    for sigma, revert, h, l, x, j in settings:
+        diff, draft, side = cached_walk(ctx, sigma, revert, h, "W", end=TEST_START, lane_sd=l, cross_sd=x, jump=j)[:, m]
+        print(f"sigma={sigma} revert={revert} half_life={h} lane_sd={l} cross_sd={x} jump={j}: log loss {log_loss(y, sigmoid(side + diff + draft)):.4f}, "
+              f"draft only {log_loss(y, sigmoid(side + draft)):.4f}, side only {log_loss(y, sigmoid(side)):.4f}, "
+              f"draft sd {draft.std():.3f}")
+
+
+def paired_bootstrap(y, p_base, p_new, groups, n=2000, seed=0):
+    """Resample groups of games with replacement and recompute log loss(base) - log loss(new).
+    Grouping by series keeps games of one series (same teams, same day) together."""
+    loss = lambda p: -(y * np.log(p) + (1 - y) * np.log(1 - p))
+    d = pd.Series(loss(p_base) - loss(p_new)).groupby(groups).agg(["sum", "size"])
+    rng = np.random.default_rng(seed)
+    pick = rng.integers(0, len(d), (n, len(d)))
+    gains = d["sum"].to_numpy()[pick].sum(1) / d["size"].to_numpy()[pick].sum(1)
+    return gains.mean(), np.percentile(gains, [2.5, 97.5]), float(np.mean(gains <= 0))
+
+
+def test(ctx, sigma, revert, half_life, lane_sd=0, cross_sd=0, ref=None, jump=None):
+    games = ctx[0]
+    base = cached_walk(ctx, *(ref or (0, 0, 0)), "D")
+    new = cached_walk(ctx, sigma, revert, half_life, "D", lane_sd=lane_sd, cross_sd=cross_sd, jump=jump)
+    X = features(games, {})
+    X["base_diff"], X["diff"], X["draft"] = np.nan_to_num(base[0]), np.nan_to_num(new[0]), np.nan_to_num(new[1])
+    X["both"] = X["diff"] + X["draft"]
+    y = games.blue_win.to_numpy()
+    t = (games.date >= TEST_START).to_numpy()
+    homes = home_leagues(games)
+    cross = (homes.blue_home != homes.red_home).to_numpy()
+    a, b = games.blue_team_id.fillna("").to_numpy(), games.red_team_id.fillna("").to_numpy()
+    series = pd.Series(games.date.dt.date.astype(str).to_numpy() + np.where(a < b, a + b, b + a))  # same teams, same day
+    models = {
+        "bar: joint ratings + side + first pick": ["base_diff", "blue_first_pick"],
+        "ratings fit with champion terms, draft ignored": ["diff", "blue_first_pick"],
+        "ratings + draft (one feature)": ["both", "blue_first_pick"],
+        "ratings + draft (separate features)": ["diff", "draft", "blue_first_pick"],
+        "draft only (equal teams) + side + first pick": ["draft", "blue_first_pick"],
+        "side + first pick": ["blue_first_pick"],
+    }
+    rows, preds = {}, {}
+    for name, cols in models.items():
+        p, model = walk_forward(games, X, cols)
+        preds[name] = p = p.to_numpy()
+        rows[name] = scores(y[t], p[t]) | {"cross_log_loss": log_loss(y[t & cross], p[t & cross])}
+        print(f"{name}: last recalibration {dict(zip(cols, np.round(model.coef_[0], 3)))}, intercept {model.intercept_[0]:+.3f}")
+    print(f"\n2026 test, sigma={sigma} revert={revert} half_life={half_life} lane_sd={lane_sd} cross_sd={cross_sd}"
+          f"{f', bar = sigma/revert/half_life {ref}' if ref else ''}: {t.sum()} games, {(t & cross).sum()} cross-league")
+    print(pd.DataFrame(rows).T.round(4).to_string())
+    raw = {"raw model sigmoid(side + ratings + draft)": sigmoid(new[2] + new[0] + new[1]),
+           "raw bar sigmoid(side + ratings)": sigmoid(base[2] + base[0]),
+           "raw draft only sigmoid(side + draft)": sigmoid(new[2] + new[1]),
+           "raw side only": sigmoid(new[2])}
+    print("\nWithout recalibration:", {k: round(log_loss(y[t], v[t]), 4) for k, v in raw.items()})
+
+    print("\nPaired bootstrap over 2026 (gain = bar log loss - new log loss, 95% interval, share of resamples <= 0):")
+    bar = preds["bar: joint ratings + side + first pick"]
+    for name, ref, m in [("ratings + draft (one feature)", bar, t), ("ratings + draft (separate features)", bar, t),
+                         ("ratings + draft (one feature)", bar, t & cross),
+                         ("draft only (equal teams) + side + first pick", preds["side + first pick"], t)]:
+        for unit, g in (("games", np.arange(len(y))), ("series", series.to_numpy())):
+            mean, ci, p0 = paired_bootstrap(y[m], ref[m], preds[name][m], g[m])
+            vs = "side + first pick" if ref is not bar else "bar"
+            print(f"  {name} vs {vs}{', cross-league' if m is not t else ''}, by {unit}: "
+                  f"{mean:+.4f} [{ci[0]:+.4f}, {ci[1]:+.4f}], p={p0:.4f}")
+
+
+def champion_table(ctx, sigma, revert, half_life, last_patches=8, top=8, jump=None):
+    """Fit on all games; per role, the strongest and weakest champions over the last few patches
+    (games-weighted average of their per-patch strength), with picks, bans and plain win rate.
+
+    Bans: a champion that's picked in spite of being ban-worthy is picked by teams that chose to leave it open,
+    so its win rate when picked is a selected sample. Reported here: ban rate next to strength."""
+    games, idx, lanes, coef = ctx[:4]
+    cs = ctx[4 if jump is None else 5]
+    model = Model(idx, lanes, coef, **model_kwargs(ctx, sigma, revert, half_life, jump=jump))
+    model.fit(len(games))
+    if half_life:
+        print(f"presence weights (logits per unit of summed rate): pick {model.theta[-3]:+.3f}, ban {model.theta[-2]:+.3f}")
+    strength = model.theta[model.draft0:model.draft0 + cs.S]
+    pick_rate, ban_rate = presence(games, half_life) if half_life else (np.zeros((len(games), 10)),) * 2
+    w_pick, w_ban = model.theta[-3:-1] if half_life else (0.0, 0.0)
+    recent = cs.game_patch >= cs.game_patch.max() - last_patches + 1
+    g = games[recent]
+    rows = []
+    for k, (side, r) in enumerate((s, r) for s in ("blue", "red") for r in ROLES):
+        win = g.blue_win.to_numpy() if side == "blue" else 1 - g.blue_win.to_numpy()
+        rows.append(pd.DataFrame({"champion": g[f"{side}_{r}_champion"].to_numpy(), "role": r, "win": win,
+                                  "patch": cs.game_patch[recent], "pick_rate": pick_rate[recent, k],
+                                  "presence": w_pick * pick_rate[recent, k] + w_ban * ban_rate[recent, k]}))
+    picks = pd.concat(rows)
+    col = pd.MultiIndex.from_frame(cs.states).get_indexer(pd.MultiIndex.from_arrays([picks.champion + "|" + picks.role, picks.patch]))
+    picks["chain"] = strength[col]
+    picks["strength"] = picks.chain + picks.presence  # what the model adds for picking it
+    bans = pd.concat([g[f"{s}_ban{i}"] for s in ("blue", "red") for i in range(1, 6)]).value_counts()
+    t = picks.groupby(["role", "champion"]).agg(games=("win", "size"), win_rate=("win", "mean"), strength=("strength", "mean"),
+                                                chain=("chain", "mean"), presence=("presence", "mean"), pick_rate=("pick_rate", "mean"))
+    t["ban_rate"] = t.index.get_level_values("champion").map(bans).fillna(0) / len(g)
+    t = t[t.games >= 20]
+    first, last = sorted(set(games.patch.dropna()), key=lambda s: tuple(int(x) for x in s.split(".")))[-last_patches::last_patches - 1]
+    print(f"Champion strength, patches {first}-{last} ({len(g)} games), champion-roles with 20+ games. "
+          f"strength = logit effect on win probability (0.1 ~ 2.5 points of win rate)")
+    for r in ROLES:
+        x = t.loc[r].sort_values("strength", ascending=False)
+        print(f"\n{r}: top")
+        print(x.head(top).round(3).to_string())
+        print(f"{r}: bottom")
+        print(x.tail(top).round(3).to_string())
+    print(f"\nAll champion-roles: corr(strength, ban rate) {t.strength.corr(t.ban_rate):.2f}, "
+          f"corr(strength, win rate) {t.strength.corr(t.win_rate):.2f}, corr(win rate, ban rate) {t.win_rate.corr(t.ban_rate):.2f}")
+    return model
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Draft model v1: tune on 2024-25 or test on 2026.")
+    parser.add_argument("mode", choices=["tune", "test", "champions"])
+    parser.add_argument("--sigma", type=float, nargs="+", default=[0.2], help="stationary sd of champion-role strength (logits)")
+    parser.add_argument("--revert", type=float, nargs="+", default=[40], help="time constant of the champion chain (patches)")
+    parser.add_argument("--half-life", type=float, nargs="+", default=[0], help="presence (pick/ban rate) half-life in days, 0 = off")
+    parser.add_argument("--lane-sd", type=float, nargs="+", default=[0], help="prior sd of lane matchup pairs (logits), 0 = off")
+    parser.add_argument("--cross-sd", type=float, nargs="+", default=[0], help="prior sd of cross-role matchup pairs (logits), 0 = off")
+    parser.add_argument("--jump", type=float, nargs="+", default=[None], help="use reworks; prior sd of the strength jump at gameplay updates")
+    parser.add_argument("--bar", type=float, nargs=3, help="test: compare against this sigma, revert, half_life instead of ratings only")
+    args = parser.parse_args()
+    ctx = setup()
+    if args.mode == "tune":
+        tune(ctx, args.sigma, args.revert, args.half_life, args.lane_sd, args.cross_sd, args.jump)
+    elif args.mode == "test":
+        test(ctx, args.sigma[0], args.revert[0], args.half_life[0], args.lane_sd[0], args.cross_sd[0], args.bar, args.jump[0])
+    else:
+        champion_table(ctx, args.sigma[0], args.revert[0], args.half_life[0], jump=args.jump[0])
+
+
+if __name__ == "__main__":
+    main()
