@@ -156,8 +156,27 @@ _Last updated: 2026-11-26. Living document from the initial brainstorm. Original
     - Per-champion-role lateness (Arvind: "how late it's generally picked"): weight on (enemy picks visible − 2.5)/2.5, one per champion-role, prior sd 0.03/0.06/0.12 → 0.6029/0.6031/0.6036.
       - The learned weights are League-plausible: want a late pick Pyke +0.20, Malphite top +0.13, Draven +0.12, Gwen top +0.11, Blitzcrank +0.11; fine blind Yuumi −0.17, Karthus jng −0.15, Corki −0.13, Shen sup −0.13, Ambessa top −0.10.
       - But they don't predict held-out games, so they're mostly noise at pro volume. Team-wide lateness isn't identified: every team sees 12 or 13 enemy picks in total, the same as first pick.
-    - Next (Arvind): how a champion matches into all 5 enemies. Cross-role counter pairs already failed on pro data; the embedding version (synergy.py extended with an enemy-interaction term) waits for SoloQ like synergy.
-  - **Embedding synergy (in progress 2026-11-27, `synergy.py`, CPU PyTorch).** Residual on v1's walk-forward logit (weekly 2018–23 run cached as `W_2018-01-01_2024-01-01_s0.12_r40.0.npz`): synergy(team) = g(Σ vectors) − Σ g(each alone), one prior sd on all weights, dim 8, quarterly refits on 2024–25 (~95 s per setting). First grid: sd 0.1 → 0.6029 (collapses to no synergy), 0.3 → 0.6834, 0.6 → 0.6977 (memorizes training games). Next: sd 0.15–0.25, smaller dims (2–4), and check whether anything between helps at all.
+    - Next (Arvind): how a champion matches into all 5 enemies. Cross-role counter pairs already failed on pro data; the embedding version (synergy.py extended with an enemy-interaction term) waits for SoloQ like synergy. (Tried on pro data 2026-11-27 as the `enemy` low-rank term: no gain, see below.)
+  - **Embedding synergy (closed 2026-11-27, see the next entry; `synergy.py`, CPU PyTorch).** Residual on v1's walk-forward logit (weekly 2018–23 run cached as `W_2018-01-01_2024-01-01_s0.12_r40.0.npz`): synergy(team) = g(Σ vectors) − Σ g(each alone), one prior sd on all weights, dim 8, quarterly refits on 2024–25 (~95 s per setting). First grid: sd 0.1 → 0.6029 (collapses to no synergy), 0.3 → 0.6834, 0.6 → 0.6977 (memorizes training games).
+  - **Low-rank interactions and embedding synergy (2026-11-27, `synergy.py --kind net|enemy|pair`): tried, no gain, left out. Closes the embedding-synergy experiment.** All three are residuals on v1's walk-forward logit, MAP with one normal prior sd on every weight, fixed seed, quarterly refits on 2024–25 (v1 = 0.6029, 2026 not spent). Champion-roles with no training game get zero vectors.
+    - `net`: the existing embedding synergy, g(Σ vectors) − Σ g(each alone).
+    - `enemy` (counters, "how a champion matches into all 5 enemies"): Σ over blue i and red j of u_i·v_j, minus the same with the sides swapped, i.e. (Σu_blue)·(Σv_red) − (Σu_red)·(Σv_blue). Rank = vector size.
+    - `pair` (same-team low rank, the overview's uᵢᵀWvⱼ): Σ_{i<j} (u_i·v_j + u_j·v_i)/2, a rank-r symmetric pair matrix.
+    - Tuning (raw log loss; in brackets, the sd of the term's logit over 2024–25 games):
+
+      | kind | rank/dim | prior sd → log loss [term sd] |
+      |---|---|---|
+      | enemy | 1 | 0.05 → 0.6029 [0]; 0.08 → **0.6028** [0.04]; 0.1 → 0.6030 [0.08]; 0.12 → 0.6033; 0.15 → 0.6041; 0.25 → 0.6062; 0.4 → 0.6095 |
+      | enemy | 2 | 0.1 → 0.6033 [0.10] |
+      | enemy | 4 | 0.08 → 0.6029 [0.05]; 0.1 → 0.6036; 0.25 → 0.6177; 0.4 → 0.6309 |
+      | pair | 2 | 0.08 → 0.6029 [0]; 0.1 → 0.6029 [0.002]; 0.15 → 0.6034 [0.09]; 0.25 → 0.6067; 0.4 → 0.6118 |
+      | pair | 4 | 0.1 → 0.6029 [0.002] |
+      | net | 2 | 0.15 / 0.2 / 0.25 → 0.6029 [0] |
+      | net | 4 | 0.15 / 0.2 → 0.6029 [0]; 0.25 → 0.6103 [0.28] |
+      | net | 8 | 0.15 / 0.2 → 0.6029 [0]; earlier 0.3 → 0.6834, 0.6 → 0.6977 |
+
+    - Each family has a sharp switch: below a prior sd the fit collapses to zero (zero is a stable point of a product of small weights), and just above it the term already overfits. No setting improves on v1 by more than 0.0001. The best (enemy rank 1, sd 0.08, 0.6028) is noise, so 2026 wasn't spent.
+    - Same reading as the per-pair lane/cross-role counters and synergy pairs: **pro data has no interaction signal that low rank can borrow, either within a team or across teams.** The code stays for SoloQ, where volume could put the sd threshold where the signal is (with a learned pro offset).
   - **Takeaway (Arvind agrees): pro data runs out at pairwise terms.** Next data source: high-elo SoloQ, for matchup and synergy evidence in volume, with a learned pro offset.
 - **Reworks (from Arvind, 2026-11-26; `--jump`): built, prediction-neutral.** A big rework makes a champion essentially new (Dr. Mundo 2021). List from https://wiki.leagueoflegends.com/en-us/Champion_update, curated into `draft_analysis/champion_updates.csv` (86 updates since 5.24; wiki V25.x/V26.x = OE 15.x/16.x; visual- and sound-only updates left out).
   - "new" (gameplay and visual updates, plus Aurelion Sol's comprehensive update): the champion-role chain is cut at that patch, so the reworked champion starts over at the prior. 81 chain links cut.
@@ -220,7 +239,7 @@ _Last updated: 2026-11-26. Living document from the initial brainstorm. Original
     | S5 | 4.0% [3.1] | 17.9% [14.0] | 25 [38] | 4.1 [4.2] |
 
     Pros agree with κ = 1 more than with κ = 0: they lean on well-known champions.
-  - **Regret vs outcomes: real but ~7–10× weaker than the model claims.**
+  - **Regret vs outcomes: real but ~7–10× weaker than the model claims.** _(Retracted 2026-11-27: the model itself predicts this slope; see "Posterior draws".)_
     - Logistic slope of the result on the regret difference: 0.43 logits per unit of win probability [0.00, 0.86], or 0.59 [0.13, 1.03] controlling for rating difference (bootstrap by series). Taken at face value, the model's own values would give ~4.
     - In the 5,994 games where one team's regret was 2+ points larger, that team won 47.1%, against the ~8 points per team-game the model claims.
     - Expected causes: the optimizer's curse (the best of ~150 noisy estimates is biased upward), no matchup/synergy terms, and pick-order bias (blind picks read low).
@@ -262,6 +281,84 @@ _Last updated: 2026-11-26. Living document from the initial brainstorm. Original
 - Example (`search example`, TES vs BLG, Worlds 2026-10-30): the solver wants Qiyana, Ashe or Ornn at nearly every pick. It rates TES's Syndra, Lulu, Renekton and Pantheon and BLG's Renata, Ambessa and Kalista at 4–8 points each. TES won.
 - Not done: a regret vs outcome check for phase 1 (240 games is too few), series-level fearless planning, pick-prediction pruning.
 
+## Posterior draws (2026-11-27, `posterior.py`)
+
+- **What:** 64 draws per monthly 2026 fit from the full Laplace posterior N(MAP, H⁻¹) over all 182k parameters (ratings, lanes, champions, side, off-role weights), not just each champion chain. Perturbation sampling: b = A'(√(p(1−p))·e) + Σ M'(√w·e) + √ridge·e has covariance H, so H⁻¹b is an exact draw. That's one batched preconditioned CG solve, ~1.5–2.5 s per draw, ~2.5 min per cut. Saved as deviations from the cached fit in `data/strength/draws_<cut>.npz`. Table draws forecast to the target patch like the table, plus forecast noise and off-role weight draws.
+- **The table's sd was nearly right** (cut 2026-10-01, patch 16.20). Draw sd / table sd has a median of 1.01–1.03 in every coverage band (300+: 0.084 vs 0.081). Correlations between well-covered champion-roles average +0.006, no bigger than sampling noise. Coupling with ratings and other champions adds ~2%.
+- **Posterior predictive check of the regret–outcome slope.** Outcomes for 2026 were simulated from the model itself (truth = walk-forward rating diff + side + the actual draft's strength), and the same regression was rerun on the same κ = 1 endgame regrets, 64 simulated seasons each:
+
+  | truth | slope (alone) | with rating diff |
+  |---|---|---|
+  | **observed** | **0.47** | **0.65** |
+  | MAP draft × 1 | 0.41 [0.03, 0.78] | 0.66 [0.15, 1.16] |
+  | each posterior draw | 0.43 [0.10, 0.82] | 0.69 [0.24, 1.20] |
+  | MAP draft × 0.5 | 0.18 [−0.14, 0.49] | 0.35 [−0.10, 0.78] |
+  | MAP draft × 0.25 | 0.07 [−0.21, 0.36] | 0.20 [−0.19, 0.60] |
+  | no draft effect | −0.12 [−0.46, 0.17] | −0.06 [−0.53, 0.34] |
+
+  - **This retracts "regret is 6–10× weaker than the model claims."** "~4" was the wrong reference. A model that is exactly right produces the observed slope. The regression is attenuated by design: in zero-sum play the regret difference telescopes to (value of the final draft − minimax value at S4). That leaves out the first six picks, and its "best possible" part never gets played, so it carries little of the outcome.
+  - The test is weak. It fits a draft effect at full model scale best, and only barely rules out zero. It can't separate ×0.5 from ×1. It says nothing either way about the tier list (Jhin, Pantheon and the rest).
+- **The optimizer's curse doesn't change decisions here.** Strengths are posterior means (already shrunk), and the draft logit is additive. So any fixed line's expected value over the posterior equals its value at the MAP, and "best on average across draws" is minimax at κ = 0. A curse would need a wrong prior or a wrong model, not noise the posterior already knows about. κ > 0 is risk aversion, not a bias fix. The real test of the top of the list is still the next-patch check (do top-rated champion-roles deliver on later patches?).
+- Not built: per-recommendation "P(this pick really beats that one)" from the draws (the infrastructure is there).
+
+## Next-patch check (2026-11-27, `next_patch.py`)
+
+- **Question:** do the table's extremes deliver in games the fit never saw? For each 2026 month, take the table from the fit before the month on each game's patch (κ = 0, off-role included). Regress the result with walk-forward rating diff + side as a fixed offset, with one coefficient per strength bucket on blue − red summed strength. 1 = right on average, 0 = worthless; bootstrap by series. 9,828 games, all of 2026.
+
+  | picks with predicted strength | picks | mean | coefficient [95%] |
+  |---|---|---|---|
+  | all | 98,280 | −0.007 | 0.88 [0.69, 1.09] |
+  | < −0.08 | 17,352 | −0.125 | 1.11 [0.77, 1.45] |
+  | −0.08 to −0.03 | 18,372 | −0.053 | 1.42 [0.58, 2.19] |
+  | −0.03 to +0.03 | 31,722 | 0.000 | (no information: strengths ≈ 0) |
+  | +0.03 to +0.08 | 17,517 | +0.053 | 0.81 [−0.06, 1.61] |
+  | > +0.08 | 13,317 | +0.117 | **0.52 [0.11, 0.92]** |
+  | top 5 eligible of the role (solver's favourites) | 18,502 | +0.104 | 0.70 [0.33, 1.06] |
+  | the rest | 79,778 | −0.032 | 1.00 [0.74, 1.29] |
+
+  - Split at 0: below 1.16 [0.81, 1.50], above 0.55 [0.16, 0.95]; the difference is −0.6 [−1.25, 0.00], 2.6% of resamples ≥ 0.
+  - Patches with no games before the fit (6,458 games, pure forecast) look the same: > +0.08 → 0.58 [0.08, 1.17], < −0.08 → 1.27 [0.86, 1.70].
+- **Reading:** the bottom of the tier list holds up. Champion-roles rated weak (Jhin bot, Pantheon jng, Jayce top type) really lose about as much as predicted in later games. **The top is overstated by about half**: picks rated +0.08 or more deliver ~0.5× their strength. The solver's favourites are exactly that top, so its recommendations are inflated roughly 2× in value, though still positive.
+- **Not plain noise.** A posterior the model already knows about would shrink both tails alike (see "Posterior draws"), and the shortfall is one-sided. Candidates, untested:
+  - selection: a strong champion gets through bans mainly when the opponent is ready for it (counter, comp);
+  - the Gaussian prior is wrong in shape: strong outliers are rarer than weak ones;
+  - patch nerfs hit the strong champions, and τ = 40 carries their old strength.
+- **It replicates on 2024–25** (`--period tune`: 24 monthly fits, 20,233 games, weekly walk-forward ratings as the offset), a little milder:
+  - all picks 0.93 [0.81, 1.07];
+  - below 0: 1.13 [0.86, 1.40];
+  - above 0: 0.75 [0.48, 1.01];
+  - > +0.08: 0.73 [0.47, 0.99];
+  - top 5 of role: 0.76 [0.55, 0.98], the rest 1.08 [0.89, 1.28];
+  - pure-forecast patches: > +0.08 → 0.65 [0.32, 1.00], < −0.08 → 1.09 [0.73, 1.44].
+
+  So in both periods the top delivers ~0.5–0.75× and the bottom ~1.1×. The tuning years now have their own fits (`fit_2024-*`, `fit_2025-*`), so a fix can be tuned there.
+- **The 2026 test set was spent on this as a diagnostic.** Any fix (shrinking positive strengths, an asymmetric prior, a nerf-aware forecast) has to be tuned on 2024–25, which needs monthly fits and tables for those years first.
+
+## Strength recalibration (2026-11-27, `next_patch.py --period tune`, `scorer.SCALE`)
+
+- Builds on "Next-patch check" (the shortfall replicates on 2024–25: below 0 ×1.13, above 0 ×0.75). Pure-forecast patches are no worse than patches already in the fit, so patch nerfs don't look like the main cause (causes: `top_causes.py`, see "Causes of the top-end shortfall": none of prior shape, staleness or lane counterpicks explains it, so this scale stays).
+- **Fix: a sign-dependent scale learned on 2024–25.** The strength becomes ×1.13 below 0 and ×0.75 above, before κ·sd (`scorer.SCALE`, the default in every Scorer). It's a two-weight logistic fit on the 2024–25 next-month games with the same offset.
+  - 2026 log loss, offset + draft: raw table 0.59797, scaled 0.59775 (2026's own best fit: 0.59769). The gain of +0.0002 [−0.00005, +0.0005] by series (5% of resamples ≤ 0) is prediction-neutral. The point is honest tool values, not prediction.
+  - Tool effect on 300 sampled 2026 endgame decisions (κ = 1): the top move changes in 10%, always to one of the raw top 5. The gap between the best and fifth move shrinks from 1.3 to 1.1 points.
+  - It stays additive, so the solvers' exactness arguments still hold. The consistency check and the posterior predictive check use `scale=(1, 1)`, since they compare against the raw model.
+  - Not done: rerunning `endgame validate` / `search validate` with the scale (the numbers in those sections are raw). The asymmetric prior as a structural alternative is also untried. Positive strengths shrinking makes κ·sd relatively heavier.
+
+## Causes of the top-end shortfall (2026-11-27, `top_causes.py`)
+
+- Three candidate causes, each with its own predicted pattern. Each split gets separate coefficients for positive and negative picks; 2024–25 only, offset and bootstrap as in "Next-patch check". Coverage terciles of positive picks: 551 and 1,286 recency-weighted games.
+
+  | cause | prediction | positive picks: coefficient [95%] | verdict |
+  |---|---|---|---|
+  | prior shape (Gaussian under-shrinks rare strong outliers) | shortfall in thin data, ~1 when well covered | low coverage 0.85 [0.45, 1.29], mid 0.78 [0.34, 1.16], **high 0.70 [0.39, 1.02]** | **not supported.** It's the reverse of the prediction (high − low −0.18 [−0.63, 0.26]) |
+  | stale strength (nerfs, τ = 40 memory) | grows with patches past the fit | same patch 0.82 [0.41, 1.25], 1 on 0.63 [0.26, 1.00], 2+ on 0.87 [0.24, 1.47] | **not supported**: no trend |
+  | selection (strong pick let through, then countered) | shortfall in picks whose lane opponent came later | **counterpicked 0.63 [0.32, 0.94]**, had the counter 0.83 [0.51, 1.16] | right direction, **not significant**: difference −0.20 [−0.57, 0.21], 14% of resamples ≥ 0 |
+
+  - Negative picks are ~1.0–1.2 in every split; no split moves them.
+- **Reading:** none of the three explains the shortfall. It is about the same in every slice. If anything it's worst for the best-known strong picks (high coverage, counterpicked), which fits "opponents prepare for known strong champions" better than estimation noise. It also matches the earlier presence result: popular champions don't win more once team strength is in. Two candidates are left, neither testable here:
+  - draft-context selection beyond the lane counter (comps, bans aimed at the pick);
+  - strong ratings being partly "who picked it" confounding the ratings don't absorb.
+- **Consequence:** no structural fix is indicated, so the sign-dependent scale ("Strength recalibration") stays as the treatment. The test has little power, since each coefficient's interval is ±0.3–0.4. An effect half the size of the shortfall would go undetected.
+
 ## Evaluation
 
 - Always split by time: train on patches ≤ N, test on patch N+1. Never random splits (they leak across patches).
@@ -301,6 +398,14 @@ _Last updated: 2026-11-26. Living document from the initial brainstorm. Original
 - Team-aware evaluation mode.
 - Series-level fearless planning.
 - Betting.
+- Alternatives from the 2026-11-27 overview, decided not to build for now:
+  - **Neural draft model:** only with millions of SoloQ games; pro data memorizes.
+  - **Learned incomplete-draft evaluation:** not while the scorer is additive, since greedy rollouts lose only ~0.1 points.
+  - **Kalman-style online updates:** they buy speed only, and a fresh table fit takes ~15 s, fast enough for a live tool.
+  - **Betting-odds benchmark:** blocked, no free bulk data.
+    - OddsPortal has per-match pre-match odds, with no download. Those test ratings, not drafts.
+    - Post-draft odds exist only in paid feeds (PandaScore, OddsPapi, odds-api.io).
+  - **Expectimax against a generic pro-behaviour model:** declined by Arvind (2026-11-27). Minimax only (core decision 3).
 
 ## Open questions
 
