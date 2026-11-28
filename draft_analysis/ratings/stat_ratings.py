@@ -16,15 +16,15 @@ credit. Lane stats can. Rules:
    global placement — there's no direct evidence for it.
 
 Usage:
-    python -m draft_analysis.stat_ratings
+    python -m draft_analysis.ratings.stat_ratings
 """
 import numpy as np
 import pandas as pd
 
-from draft_analysis.ingest import ROLES
-from draft_analysis.leagues import INTERNATIONAL_EVENTS, LEAGUE_LINEAGE, home_leagues, tier1_leagues
+from draft_analysis.data.ingest import ROLES
+from draft_analysis.data.leagues import INTERNATIONAL_EVENTS, LEAGUE_LINEAGE, home_leagues, tier1_leagues
 from draft_analysis.paths import PROCESSED_DIR, RAW_OE_DIR
-from draft_analysis.ratings import player_key
+from draft_analysis.ratings.elo import player_key
 
 STATS = ["golddiffat15", "xpdiffat15", "csdiffat15"]
 HALF_LIFE_DAYS = 365

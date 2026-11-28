@@ -11,18 +11,18 @@ coefficient of 1 means the bucket's strengths are right on average; below 1, the
 Intervals: bootstrap by series (same teams, same day).
 
 Usage:
-    python -m draft_analysis.next_patch [--period tune]   # 2026 (default) or 2024-25
+    python -m draft_analysis.analysis.next_patch [--period tune]   # 2026 (default) or 2024-25
 """
 import argparse
 
 import numpy as np
 import pandas as pd
 
-from draft_analysis.ingest import ROLES
+from draft_analysis.data.ingest import ROLES
 from draft_analysis.paths import PROCESSED_DIR
-from draft_analysis.champions import patch_ranks
-from draft_analysis.scorer import Scorer
-from draft_analysis.strength_table import load_fit, load_table
+from draft_analysis.model.champions import patch_ranks
+from draft_analysis.engine.scorer import Scorer
+from draft_analysis.engine.strength_table import load_fit, load_table
 
 BUCKETS = (-np.inf, -0.08, -0.03, 0.03, 0.08, np.inf)  # logits; ~0.04 logits = 1 point of win probability
 TOP = 5  # the solver's favourites: the top 5 eligible champion-roles of each role on the patch

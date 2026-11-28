@@ -5,15 +5,15 @@ the test period, fit on all earlier games and predict that month. Ratings are
 always computed from earlier games only.
 
 Usage:
-    python -m draft_analysis.baseline
+    python -m draft_analysis.ratings.baseline
 """
 import numpy as np
 import pandas as pd
 from sklearn.linear_model import LogisticRegression
 
-from draft_analysis.leagues import home_leagues
+from draft_analysis.data.leagues import home_leagues
 from draft_analysis.paths import PROCESSED_DIR
-from draft_analysis.ratings import pregame_ratings, run_openskill
+from draft_analysis.ratings.elo import pregame_ratings, run_openskill
 
 WARMUP_END = "2024-01-01"  # earlier games only warm up the ratings
 TEST_START = "2026-01-01"

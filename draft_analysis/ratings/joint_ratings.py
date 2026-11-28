@@ -23,7 +23,7 @@ An individual's rating has a posterior sd of ~300 points from wins alone and ~16
 levels aren't identified at all (every team fields one player per role), so players are only ranked within role.
 
 Usage:
-    python -m draft_analysis.joint_ratings [--no-lanes]
+    python -m draft_analysis.ratings.joint_ratings [--no-lanes]
 """
 import argparse
 import time
@@ -36,12 +36,12 @@ from scipy.linalg import solve_banded
 from scipy.sparse.linalg import LinearOperator, cg
 from threadpoolctl import threadpool_limits
 
-from draft_analysis.baseline import TEST_START, WARMUP_END, features, scores, walk_forward
-from draft_analysis.ingest import ROLES
-from draft_analysis.leagues import LEAGUE_LINEAGE, home_leagues, tier1_leagues
+from draft_analysis.ratings.baseline import TEST_START, WARMUP_END, features, scores, walk_forward
+from draft_analysis.data.ingest import ROLES
+from draft_analysis.data.leagues import LEAGUE_LINEAGE, home_leagues, tier1_leagues
 from draft_analysis.paths import PROCESSED_DIR
-from draft_analysis.ratings import player_key, pregame_ratings, rosters
-from draft_analysis.stat_ratings import STATS, player_games
+from draft_analysis.ratings.elo import player_key, pregame_ratings, rosters
+from draft_analysis.ratings.stat_ratings import STATS, player_games
 
 ELO = 400 / np.log(10)  # 1 logit unit in Elo points
 # Chosen by 2024-25 walk-forward log loss (weekly refits). Skill units are logits per player.

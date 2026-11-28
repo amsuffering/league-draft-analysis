@@ -1,9 +1,9 @@
 """Download Oracle's Elixir yearly pro match CSVs from their public Google Drive folder.
 
 Usage:
-    python -m draft_analysis.download            # all years not yet downloaded
-    python -m draft_analysis.download 2025 2026  # only these years
-    python -m draft_analysis.download --force 2026  # re-download (the current year's file updates daily)
+    python -m draft_analysis.data.download            # all years not yet downloaded
+    python -m draft_analysis.data.download 2025 2026  # only these years
+    python -m draft_analysis.data.download --force 2026  # re-download (the current year's file updates daily)
 """
 import argparse
 

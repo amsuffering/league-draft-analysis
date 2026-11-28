@@ -5,7 +5,7 @@ champion in which role) and 1 team row (bans and picks, in the order that team
 made them). Combined with which side had first pick, that is the full draft.
 
 Usage:
-    python -m draft_analysis.ingest
+    python -m draft_analysis.data.ingest
 """
 import numpy as np
 import pandas as pd
@@ -30,7 +30,7 @@ GAME_COLS = {
 def load_raw():
     paths = sorted(RAW_OE_DIR.glob("*_LoL_esports_match_data_from_OraclesElixir.csv"))
     if not paths:
-        raise SystemExit(f"No CSVs in {RAW_OE_DIR}; run `python -m draft_analysis.download` first.")
+        raise SystemExit(f"No CSVs in {RAW_OE_DIR}; run `python -m draft_analysis.data.download` first.")
     # Patch must stay a string: "13.10" and "13.01" are different patches.
     return pd.concat((pd.read_csv(p, dtype={"patch": str}, low_memory=False) for p in paths), ignore_index=True)
 

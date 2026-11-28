@@ -13,7 +13,7 @@ League levels are fit from two kinds of evidence at once:
     a star moving abroad isn't a typical player.
 
 Usage:
-    python -m draft_analysis.levels [--engine elo|openskill]
+    python -m draft_analysis.ratings.levels [--engine elo|openskill]
 """
 import numpy as np
 import pandas as pd
@@ -21,11 +21,11 @@ import argparse
 
 from scipy.optimize import minimize
 
-from draft_analysis.ingest import ROLES
-from draft_analysis.leagues import LEAGUE_LINEAGE, home_leagues, tier1_leagues
+from draft_analysis.data.ingest import ROLES
+from draft_analysis.data.leagues import LEAGUE_LINEAGE, home_leagues, tier1_leagues
 from draft_analysis.paths import PROCESSED_DIR
-from draft_analysis.ratings import ELO_K, ENGINES, player_history, player_key, run_elo
-from draft_analysis.transfers import league_gaps
+from draft_analysis.ratings.elo import ELO_K, ENGINES, player_history, player_key, run_elo
+from draft_analysis.ratings.transfers import league_gaps
 
 HALF_LIFE_DAYS = 730  # an international game from two years ago counts half as much
 ELO_TO_LOGIT = np.log(10) / 400  # OpenSkill ratings are scaled to match (see ratings.OPENSKILL_SCALE)

@@ -24,7 +24,7 @@ import itertools
 
 import numpy as np
 
-from draft_analysis.ingest import ROLES
+from draft_analysis.data.ingest import ROLES
 
 PERMS = np.array(list(itertools.permutations(range(5))))  # PERMS[p, r] = which of the 5 champions plays role r
 PENALTY = 10.0

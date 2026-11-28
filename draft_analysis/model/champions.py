@@ -15,7 +15,7 @@ import numpy as np
 import pandas as pd
 import scipy.sparse as sp
 
-from draft_analysis.ingest import ROLES
+from draft_analysis.data.ingest import ROLES
 
 
 UPDATES = Path(__file__).with_name("champion_updates.csv")

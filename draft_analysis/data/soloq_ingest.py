@@ -15,7 +15,7 @@ raw data: the API application promised champion-level aggregates only.
 Incremental: parsed games are cached per platform in data/processed/soloq/, so a rerun only parses new matches.
 
 Usage:
-    python -m draft_analysis.soloq_ingest
+    python -m draft_analysis.data.soloq_ingest
 """
 import json
 import sqlite3
@@ -26,9 +26,9 @@ import numpy as np
 import pandas as pd
 import requests
 
-from draft_analysis.ingest import ROLES
+from draft_analysis.data.ingest import ROLES
 from draft_analysis.paths import PROCESSED_DIR
-from draft_analysis.soloq import REGION, SOLOQ_DIR
+from draft_analysis.data.soloq import REGION, SOLOQ_DIR
 
 CACHE_DIR = PROCESSED_DIR / "soloq"
 DDRAGON = SOLOQ_DIR / "ddragon_champions.json"

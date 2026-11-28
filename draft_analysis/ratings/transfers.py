@@ -8,7 +8,7 @@ see if they stay (regression to the mean: highly rated players tend to drift bac
 down), and what's left is the gap between the leagues in Elo points.
 
 Usage:
-    python -m draft_analysis.transfers [--engine elo|openskill]
+    python -m draft_analysis.ratings.transfers [--engine elo|openskill]
 """
 import argparse
 
@@ -16,8 +16,8 @@ import numpy as np
 import pandas as pd
 
 from draft_analysis.paths import PROCESSED_DIR
-from draft_analysis.ratings import ENGINES, player_history
-from draft_analysis.leagues import LEAGUE_LINEAGE, home_leagues
+from draft_analysis.ratings.elo import ENGINES, player_history
+from draft_analysis.data.leagues import LEAGUE_LINEAGE, home_leagues
 
 N_AFTER = 30  # domestic games in the new league before measuring the settled rating
 MIN_MOVES = 15

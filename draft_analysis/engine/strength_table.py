@@ -23,7 +23,7 @@ Fits (draft strengths, side, training-game probabilities) are saved to data/stre
 to data/strength/table_<cut>_<patch>.parquet. A fit takes ~15 s including setup.
 
 Usage:
-    python -m draft_analysis.strength_table [--cut 2026-06-01] [--patch 16.10]
+    python -m draft_analysis.engine.strength_table [--cut 2026-06-01] [--patch 16.10]
 """
 import argparse
 
@@ -31,8 +31,8 @@ import numpy as np
 import pandas as pd
 from scipy.linalg import solve_banded
 
-from draft_analysis.champions import NEW_CHAMPION, ROLE_SHARE_BINS, ChampionStates, patch_key, patch_order, role_picks_at
-from draft_analysis.ingest import ROLES
+from draft_analysis.model.champions import NEW_CHAMPION, ROLE_SHARE_BINS, ChampionStates, patch_key, patch_order, role_picks_at
+from draft_analysis.data.ingest import ROLES
 from draft_analysis.paths import DATA_DIR, PROCESSED_DIR
 
 STRENGTH_DIR = DATA_DIR / "strength"
@@ -48,8 +48,8 @@ def fit(cuts):
     """Fit the v1 draft model on games before each cut (None = all games), warm-starting each from the last.
     Saves each fit, with the model's own predict_draft and off-role part for every game (for the scorer
     consistency check)."""
-    from draft_analysis.draft_model import model_kwargs, setup
-    from draft_analysis.joint_ratings import Model
+    from draft_analysis.model.draft_model import model_kwargs, setup
+    from draft_analysis.ratings.joint_ratings import Model
 
     ctx = setup()
     games = ctx[0]

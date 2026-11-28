@@ -22,9 +22,9 @@ RIOT_API_KEY (environment or .env) and is only ever sent as a header. Logs carry
 the API application promised aggregate, champion-level use only and no redistribution of raw data.
 
 Usage:
-    nohup .venv/bin/python -m draft_analysis.soloq crawl >> data/raw/soloq/crawl.log 2>&1 &
-    .venv/bin/python -m draft_analysis.soloq status
-    .venv/bin/python -m draft_analysis.soloq stop
+    nohup .venv/bin/python -m draft_analysis.data.soloq crawl >> data/raw/soloq/crawl.log 2>&1 &
+    .venv/bin/python -m draft_analysis.data.soloq status
+    .venv/bin/python -m draft_analysis.data.soloq stop
 """
 import argparse
 import os

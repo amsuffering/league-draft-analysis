@@ -8,9 +8,9 @@ days, fearless-aware, with one learned weight each, of either sign: high presenc
 pros don't always draft well).
 
 Usage:
-    python -m draft_analysis.draft_model tune --sigma 0.1 0.2 --revert 20 80   # 2024-25, weekly refits
-    python -m draft_analysis.draft_model test --sigma 0.2 --revert 40          # 2026, daily refits
-    python -m draft_analysis.draft_model champions --sigma 0.2 --revert 40     # strongest/weakest per role now
+    python -m draft_analysis.model.draft_model tune --sigma 0.1 0.2 --revert 20 80   # 2024-25, weekly refits
+    python -m draft_analysis.model.draft_model test --sigma 0.2 --revert 40          # 2026, daily refits
+    python -m draft_analysis.model.draft_model champions --sigma 0.2 --revert 40     # strongest/weakest per role now
 Walk-forward outputs are cached in data/walk_forward/ (a full daily run takes ~8+ minutes).
 """
 import argparse
@@ -20,11 +20,11 @@ import time
 import numpy as np
 import pandas as pd
 
-from draft_analysis.baseline import TEST_START, WARMUP_END, features, log_loss, scores, walk_forward
-from draft_analysis.champions import SOLOQ_GROUPS, ChampionStates, counterpick_order, matchup_pairs, pick_lateness, presence, role_share, soloq_strength, synergy_pairs
-from draft_analysis.ingest import ROLES
-from draft_analysis.joint_ratings import Games, Model, lane_coefficients, lane_matchups, walk_forward_diffs
-from draft_analysis.leagues import home_leagues
+from draft_analysis.ratings.baseline import TEST_START, WARMUP_END, features, log_loss, scores, walk_forward
+from draft_analysis.model.champions import SOLOQ_GROUPS, ChampionStates, counterpick_order, matchup_pairs, pick_lateness, presence, role_share, soloq_strength, synergy_pairs
+from draft_analysis.data.ingest import ROLES
+from draft_analysis.ratings.joint_ratings import Games, Model, lane_coefficients, lane_matchups, walk_forward_diffs
+from draft_analysis.data.leagues import home_leagues
 from draft_analysis.paths import PROCESSED_DIR
 
 CACHE = PROCESSED_DIR.parent / "walk_forward"

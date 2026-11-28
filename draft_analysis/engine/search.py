@@ -20,12 +20,12 @@ phase 1 the rollouts are longer, and state values move ~0.8 points between depth
 smaller than that between phase-1 moves are noise.
 
 Usage:
-    python -m draft_analysis.search recommend --first-pick red --blue-bans "A,B,C" --red-bans "D,E,F" \
+    python -m draft_analysis.engine.search recommend --first-pick red --blue-bans "A,B,C" --red-bans "D,E,F" \
         --blue-picks "G" --red-picks "H,I" [--fearless "..."] [--patch 16.20]   # team orders; "none" = no ban
-    python -m draft_analysis.search check [--wide]   # phase-2 pruning vs wider candidate sets
-    python -m draft_analysis.search calibrate        # shallow search vs exact at phase-2 states
-    python -m draft_analysis.search validate -n 240  # pros' bans and early picks vs the search, ~4 min
-    python -m draft_analysis.search example [-n ROW]  # one real draft, decision by decision (default: last game)
+    python -m draft_analysis.engine.search check [--wide]   # phase-2 pruning vs wider candidate sets
+    python -m draft_analysis.engine.search calibrate        # shallow search vs exact at phase-2 states
+    python -m draft_analysis.engine.search validate -n 240  # pros' bans and early picks vs the search, ~4 min
+    python -m draft_analysis.engine.search example [-n ROW]  # one real draft, decision by decision (default: last game)
 """
 import argparse
 import itertools
@@ -35,9 +35,9 @@ from dataclasses import dataclass, field
 import numpy as np
 import pandas as pd
 
-from draft_analysis.endgame import Draft, candidates, exact, minimax, open_roles, win_prob
-from draft_analysis.ingest import ROLES
-from draft_analysis.scorer import KAPPA, Scorer
+from draft_analysis.engine.endgame import Draft, candidates, exact, minimax, open_roles, win_prob
+from draft_analysis.data.ingest import ROLES
+from draft_analysis.engine.scorer import KAPPA, Scorer
 
 ORDER = ([("F", "ban"), ("S", "ban")] * 3 + [("F", "pick"), ("S", "pick"), ("S", "pick"), ("F", "pick"), ("F", "pick"), ("S", "pick")]
          + [("S", "ban"), ("F", "ban")] * 2 + [("S", "pick"), ("F", "pick"), ("F", "pick"), ("S", "pick")])
@@ -328,9 +328,9 @@ def sample_games(games, n, seed=0):
 def calibrate(n=20, settings=((1, 6), (2, 6), (3, 6))):
     """At phase-2 first bans, where the exact answer exists: how good is the shallow search's choice
     (regret under exact values, in win-probability points) and its value of the state, per (depth, width)."""
-    from draft_analysis.champions import fearless_locks
+    from draft_analysis.model.champions import fearless_locks
     from draft_analysis.paths import PROCESSED_DIR
-    from draft_analysis.strength_table import load_table
+    from draft_analysis.engine.strength_table import load_table
 
     games = pd.read_parquet(PROCESSED_DIR / "games.parquet")
     locks = fearless_locks(games)
@@ -363,9 +363,9 @@ def calibrate(n=20, settings=((1, 6), (2, 6), (3, 6))):
 
 def check(n=20, wide=False):
     """Exactness and speed on real 2026 phase-2 states: pruned candidates vs. twice as many."""
-    from draft_analysis.champions import fearless_locks
+    from draft_analysis.model.champions import fearless_locks
     from draft_analysis.paths import PROCESSED_DIR
-    from draft_analysis.strength_table import load_table
+    from draft_analysis.engine.strength_table import load_table
 
     games = pd.read_parquet(PROCESSED_DIR / "games.parquet")
     locks = fearless_locks(games)
@@ -425,9 +425,9 @@ def validate(n=240, procs=8):
     win-probability points they give up vs the search's best, by draft phase."""
     from multiprocessing import get_context
 
-    from draft_analysis.champions import fearless_locks
+    from draft_analysis.model.champions import fearless_locks
     from draft_analysis.paths import PROCESSED_DIR
-    from draft_analysis.strength_table import load_table
+    from draft_analysis.engine.strength_table import load_table
 
     games = pd.read_parquet(PROCESSED_DIR / "games.parquet")
     month = games.date.dt.strftime("%Y-%m-01").to_numpy()
@@ -455,9 +455,9 @@ def validate(n=240, procs=8):
 def example(index=-1, top=3):
     """Walk one real game's draft (default: the last game in the data): at every decision, the search's top moves
     next to what was played. The endgame decisions use the endgame solver."""
-    from draft_analysis.champions import fearless_locks
+    from draft_analysis.model.champions import fearless_locks
     from draft_analysis.paths import PROCESSED_DIR
-    from draft_analysis.strength_table import load_table
+    from draft_analysis.engine.strength_table import load_table
 
     games = pd.read_parquet(PROCESSED_DIR / "games.parquet")
     g = index % len(games)
@@ -502,8 +502,8 @@ def live_state(scorer, first, picks, bans, locked):
 
 
 def main():
-    from draft_analysis.endgame import parse_names
-    from draft_analysis.strength_table import load_table
+    from draft_analysis.engine.endgame import parse_names
+    from draft_analysis.engine.strength_table import load_table
 
     parser = argparse.ArgumentParser(description="Draft search: recommendations from the first ban to the last pick.")
     sub = parser.add_subparsers(dest="mode", required=True)

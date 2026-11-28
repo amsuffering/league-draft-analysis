@@ -18,9 +18,9 @@ Two solvers:
   correctness check on minimax().
 
 Usage:
-    python -m draft_analysis.endgame recommend --first-pick red --blue "Ambessa,Xin Zhao,Azir" \\
+    python -m draft_analysis.engine.endgame recommend --first-pick red --blue "Ambessa,Xin Zhao,Azir" \\
         --red "Rumble,Vi,Taliyah" --bans "..." [--fearless "..."] [--patch 16.20] [--kappa 1]
-    python -m draft_analysis.endgame validate    # 2026, monthly fits, ~6 min
+    python -m draft_analysis.engine.endgame validate    # 2026, monthly fits, ~6 min
 """
 import argparse
 import itertools
@@ -30,11 +30,11 @@ from multiprocessing import get_context
 import numpy as np
 import pandas as pd
 
-from draft_analysis.champions import fearless_locks, patch_order
-from draft_analysis.ingest import ROLES
+from draft_analysis.model.champions import fearless_locks, patch_order
+from draft_analysis.data.ingest import ROLES
 from draft_analysis.paths import PROCESSED_DIR
-from draft_analysis.scorer import KAPPA, Scorer
-from draft_analysis.strength_table import fit, fit_path, load_table
+from draft_analysis.engine.scorer import KAPPA, Scorer
+from draft_analysis.engine.strength_table import fit, fit_path, load_table
 
 ENDGAME = "SFFS"
 PER_ROLE = 4

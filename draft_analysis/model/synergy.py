@@ -24,9 +24,9 @@ Low-rank bilinear variants (overview "Alternatives" 3), no net, same residual se
 - pair: same-team sum over i < j of (u_i . v_j + u_j . v_i) / 2, a rank-`dim` symmetric pair matrix.
 
 Usage:
-    python -m draft_analysis.synergy tune --dim 4 8 --sd 0.05 0.1 0.3   # 2024-25, quarterly refits
-    python -m draft_analysis.synergy tune --kind enemy --dim 1 2 4 --sd 0.02 0.05 0.1
-    python -m draft_analysis.synergy test --dim 8 --sd 0.1               # 2026, monthly refits
+    python -m draft_analysis.model.synergy tune --dim 4 8 --sd 0.05 0.1 0.3   # 2024-25, quarterly refits
+    python -m draft_analysis.model.synergy tune --kind enemy --dim 1 2 4 --sd 0.02 0.05 0.1
+    python -m draft_analysis.model.synergy test --dim 8 --sd 0.1               # 2026, monthly refits
 """
 import argparse
 import time
@@ -35,10 +35,10 @@ import numpy as np
 import pandas as pd
 import torch
 
-from draft_analysis.baseline import TEST_START, WARMUP_END, log_loss
-from draft_analysis.draft_model import CACHE, cached_walk, model_kwargs, paired_bootstrap, setup, sigmoid
-from draft_analysis.ingest import ROLES
-from draft_analysis.joint_ratings import walk_forward_diffs
+from draft_analysis.ratings.baseline import TEST_START, WARMUP_END, log_loss
+from draft_analysis.model.draft_model import CACHE, cached_walk, model_kwargs, paired_bootstrap, setup, sigmoid
+from draft_analysis.data.ingest import ROLES
+from draft_analysis.ratings.joint_ratings import walk_forward_diffs
 
 TRAIN_START = "2018-01-01"  # earliest game used for training (v1 offsets start here)
 SIGMA, REVERT = 0.12, 40.0

@@ -15,9 +15,9 @@ the forecast noise sigma^2 (1 - phi^2k) for k patches ahead, plus the off-role w
 Draws are saved as deviations from the fit (data/strength/draws_<cut>.npz); the mean is the cached MAP fit.
 
 Usage:
-    python -m draft_analysis.posterior sample --cuts 2026-01-01 2026-02-01   # ~2 min per cut at 64 draws
-    python -m draft_analysis.posterior check --cut 2026-10-01 --patch 16.20  # draws vs the table's sd
-    python -m draft_analysis.posterior ppc                                   # regret-vs-outcome slope, simulated
+    python -m draft_analysis.analysis.posterior sample --cuts 2026-01-01 2026-02-01   # ~2 min per cut at 64 draws
+    python -m draft_analysis.analysis.posterior check --cut 2026-10-01 --patch 16.20  # draws vs the table's sd
+    python -m draft_analysis.analysis.posterior ppc                                   # regret-vs-outcome slope, simulated
 """
 import argparse
 import time
@@ -26,12 +26,12 @@ import numpy as np
 import pandas as pd
 from scipy.linalg import solve_banded
 
-from draft_analysis.champions import ChampionStates, fearless_locks, patch_order
-from draft_analysis.endgame import MONTHS, endgame_rows, regrets
-from draft_analysis.ingest import ROLES
+from draft_analysis.model.champions import ChampionStates, fearless_locks, patch_order
+from draft_analysis.engine.endgame import MONTHS, endgame_rows, regrets
+from draft_analysis.data.ingest import ROLES
 from draft_analysis.paths import PROCESSED_DIR
-from draft_analysis.scorer import KAPPA, Scorer
-from draft_analysis.strength_table import OFFROLE, REVERT, SIGMA, STRENGTH_DIR, load_fit, load_table, offrole_adjustment, patch_rank
+from draft_analysis.engine.scorer import KAPPA, Scorer
+from draft_analysis.engine.strength_table import OFFROLE, REVERT, SIGMA, STRENGTH_DIR, load_fit, load_table, offrole_adjustment, patch_rank
 
 DRAWS = 64
 
@@ -80,8 +80,8 @@ def laplace_draws(model, n_train, k, rng):
 
 def sample(cuts, k=DRAWS, seed=0):
     """Fit v1 before each cut (warm-started, as strength_table.fit) and save k posterior draws of the draft part."""
-    from draft_analysis.draft_model import model_kwargs, setup
-    from draft_analysis.joint_ratings import Model
+    from draft_analysis.model.draft_model import model_kwargs, setup
+    from draft_analysis.ratings.joint_ratings import Model
 
     ctx = setup()
     games = ctx[0]
