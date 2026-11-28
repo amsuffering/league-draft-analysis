@@ -153,6 +153,57 @@ def presence(games, half_life_days):
     return pick_rate, ban_rate
 
 
+ROLE_SHARE_BINS = (0.05, 0.2, 0.5)  # off-role, occasional flex, regular flex; 0.5+ is the champion's main role
+NEW_CHAMPION = 3.0  # fewer recency-weighted pro picks than this, in any role: no role history to speak of
+
+
+def role_share(games, half_life_days):
+    """games x 4: blue minus red count of picked champions per role-share bin, from earlier days only.
+
+    A pick's role share = the champion's recency-weighted pro picks in that role / in all roles. Bins: < 5%
+    (off-role, e.g. Locke bot), 5-20%, 20-50%, and a separate column for champions with under NEW_CHAMPION weighted
+    picks. Main-role picks (50%+) are the baseline. Each column gets one learned weight in the win equation, so the
+    games decide whether unusual flexes win or lose more than the champion-role's own strength says. That matters
+    because a champion-role seen in few games sits near the prior (average) strength.
+    """
+    slots = [f"{s}_{r}_champion" for s in ("blue", "red") for r in ROLES]
+    names = pd.Index(sorted(set(games[slots].stack())))
+    pick_ix = np.stack([names.get_indexer(games[c]) for c in slots], 1)
+    role_ix = np.tile(np.arange(5), 2)
+    sign = np.r_[np.ones(5), -np.ones(5)]
+    day = games.date.dt.floor("D").to_numpy()
+    starts = np.r_[0, np.where(day[1:] != day[:-1])[0] + 1, len(games)]
+    picks = np.zeros((len(names), 5))
+    out = np.zeros((len(games), len(ROLE_SHARE_BINS) + 1))
+    last = day[0]
+    for a, b in zip(starts[:-1], starts[1:]):
+        picks *= 0.5 ** ((day[a] - last) / np.timedelta64(1, "D") / half_life_days)
+        last = day[a]
+        p = pick_ix[a:b]
+        total = picks[p].sum(2)
+        share = picks[p, role_ix] / np.maximum(total, 1e-9)
+        new = total < NEW_CHAMPION
+        for k, (lo, hi) in enumerate(zip((0.0,) + ROLE_SHARE_BINS[:-1], ROLE_SHARE_BINS)):
+            out[a:b, k] = ((share >= lo) & (share < hi) & ~new) @ sign
+        out[a:b, -1] = new @ sign
+        np.add.at(picks, (p.ravel(), np.tile(role_ix, b - a)), 1)
+    return out
+
+
+def role_picks_at(games, half_life_days, end):
+    """Recency-weighted pro picks per champion and role from games on days before `end` (role_share's counts as of
+    that day), as (champion names, champions x 5 array)."""
+    day = games.date.dt.floor("D")
+    g = games[(day < pd.Timestamp(end).floor("D")).to_numpy()]
+    w = 0.5 ** ((pd.Timestamp(end).floor("D") - g.date.dt.floor("D")).dt.days.to_numpy() / half_life_days)
+    names = pd.Index(sorted(set(games[[f"{s}_{r}_champion" for s in ("blue", "red") for r in ROLES]].stack())))
+    picks = np.zeros((len(names), 5))
+    for s in ("blue", "red"):
+        for k, r in enumerate(ROLES):
+            np.add.at(picks[:, k], names.get_indexer(g[f"{s}_{r}_champion"]), w)
+    return names, picks
+
+
 def matchup_pairs(games, cross_role=False):
     """games x pairs: one antisymmetric term per pair of opposing champion-roles, as (columns, pair names).
 
@@ -174,6 +225,32 @@ def matchup_pairs(games, cross_role=False):
             rows.append(np.where(ok)[0])
             keys.append((first + " vs " + second)[ok])
             signs.append(np.where(blue < red, 1.0, -1.0)[ok])
+    rows, keys, signs = np.concatenate(rows), np.concatenate(keys), np.concatenate(signs)
+    names, col = np.unique(keys, return_inverse=True)
+    return sp.csr_matrix((signs, (rows, col)), shape=(len(games), len(names))), names
+
+
+KEY_PAIRS = (("bot", "sup"), ("jng", "mid"), ("jng", "sup"))  # the pairings players and coaches care most about
+
+
+def synergy_pairs(games, key=True):
+    """games x pairs: one term per pair of champion-roles on the same team (Xayah bot + Rakan sup), as
+    (columns, pair names). +1 if blue has the pair, -1 if red does, so the value is the pair's edge over the
+    two champions' own strengths. key=True: the KEY_PAIRS role pairs; key=False: the other 7 of the 10.
+
+    Pairs only, not 3-5 champion combinations: a median pair already has few pro games, and larger sets are
+    rarer still. Static over all years, like the matchup pairs.
+    """
+    rows, keys, signs = [], [], []
+    for i, r1 in enumerate(ROLES):
+        for r2 in ROLES[i + 1:]:
+            if ((r1, r2) in KEY_PAIRS) != key:
+                continue
+            for side, sign in (("blue", 1.0), ("red", -1.0)):
+                rows.append(np.arange(len(games)))
+                keys.append(games[f"{side}_{r1}_champion"].to_numpy() + "|" + r1 + " + "
+                            + games[f"{side}_{r2}_champion"].to_numpy() + "|" + r2)
+                signs.append(np.full(len(games), sign))
     rows, keys, signs = np.concatenate(rows), np.concatenate(keys), np.concatenate(signs)
     names, col = np.unique(keys, return_inverse=True)
     return sp.csr_matrix((signs, (rows, col)), shape=(len(games), len(names))), names

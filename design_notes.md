@@ -129,6 +129,20 @@ _Last updated: 2026-11-26. Living document from the initial brainstorm. Original
   - Tuning (2024–25, weekly; v1 = 0.6029): lane sd 0.05/0.1/0.2 → 0.6026/0.6026/0.6041. Lane 0.07 → 0.6025; adding cross-role sd 0.02/0.04 → 0.6025/0.6025.
   - 2026 (daily), lane sd 0.07: 0.5913 vs v1's 0.5914. Paired bootstrap by series +0.0001 [−0.0003, +0.0006].
   - Learned lane counters are small (sd 0.011, max 0.125 logits), and the biggest are on well-sampled pairs (500–3,300 games): Alistar > Nautilus, Rell > Leona, Sylas > Ahri, Gnar > Renekton, Kai'Sa > Ezreal.
+  - **Same-team synergy pairs (2026-11-27, `--syn-sd`, `--syn-other-sd`; `champions.synergy_pairs`): tried, no gain, left out.** One term per champion-role pair on the same team, static over all years, +1 for blue's pairs and −1 for red's.
+    - Two prior sds: one for bot–sup, jng–mid, jng–sup (Arvind's "pairings people care about"; 11,814 pairs, median 4 games, 3,242 with 20+), one for the other 7 role pairs (33,843 pairs).
+    - Tuning (2024–25, weekly; v1 = 0.6029): key sd 0.05/0.1/0.2 → 0.6029/0.6034/0.6057; adding other pairs sd 0.02/0.05 → 0.6029/0.6032. 2026 not spent.
+    - Learned values are tiny (sd 0.006, max 0.076). The biggest are on well-sampled duos: Aphelios+Thresh +0.08 and Xayah+Rakan +0.08; Kai'Sa+Nautilus −0.06 and Lee Sin+Karma −0.06.
+    - Arvind wants synergy beyond pairs (3–5 champions). Direct terms per set are hopeless: nearly every 5-champion team is unique. The structure that covers every order at once is champion-role embeddings (learned trait vectors; team synergy = a learned function of the five vectors), which lets a rare combination borrow from its champions' traits. Not built: it's nonconvex, needs PyTorch, and pro data didn't support even pairs. SoloQ volume is the natural training source.
+  - **Off-role term (2026-11-27, `--offrole`; `champions.role_share`): real effect, no prediction gain.**
+    - Motivation: the solver's Locke bot line. Thin champion-roles sit at the prior (average), so search moved known-weak picks into barely-seen roles.
+    - Feature: each pick's role share = the champion's recency-weighted pro picks in that role / in all roles, from earlier days only. Bins < 5%, 5–20%, 20–50%, plus "almost no pro history" (< 3 weighted picks). Baseline 50%+. One learned weight per bin, either sign, prior sd 1.
+    - Volume since 2024: 3,918 slots < 5%, 8,827 at 5–20%, 13,683 at 20–50%.
+    - Tuning (2024–25, weekly): 0.6029 with or without, at half-life 90 or 365 days. Off-role picks are too rare to move the average. 2026 not spent.
+    - Weights (all games, ± Laplace sd), 90 / 365-day half-life: < 5% −0.054 ± 0.023 / −0.060 ± 0.022; 5–20% −0.023 ± 0.018 / −0.030 ± 0.017; 20–50% −0.016 ± 0.013 / +0.006 ± 0.013; new champion −0.04 ± 0.07 / −0.03 ± 0.09.
+    - So a true off-role pick loses ~1.5 points of win probability beyond its champion-role strength (~2.5 sd from 0, and smaller as the role gets more usual). Arvind's framing: show only what the data demonstrates. It does demonstrate this, but only at this size.
+    - It wouldn't flip the Locke bot line by itself. Locke bot's search value goes from −0.12 (prior minus 1 sd) to ~−0.18, still above Locke mid's −0.22 (−0.14 minus its sd 0.08).
+  - **Embedding synergy (in progress 2026-11-27, `synergy.py`, CPU PyTorch).** Residual on v1's walk-forward logit (weekly 2018–23 run cached as `W_2018-01-01_2024-01-01_s0.12_r40.0.npz`): synergy(team) = g(Σ vectors) − Σ g(each alone), one prior sd on all weights, dim 8, quarterly refits on 2024–25 (~95 s per setting). First grid: sd 0.1 → 0.6029 (collapses to no synergy), 0.3 → 0.6834, 0.6 → 0.6977 (memorizes training games). Next: sd 0.15–0.25, smaller dims (2–4), and check whether anything between helps at all.
   - **Takeaway (Arvind agrees): pro data runs out at pairwise terms.** Next data source: high-elo SoloQ, for matchup and synergy evidence in volume, with a learned pro offset.
 - **Reworks (from Arvind, 2026-11-26; `--jump`): built, prediction-neutral.** A big rework makes a champion essentially new (Dr. Mundo 2021). List from https://wiki.leagueoflegends.com/en-us/Champion_update, curated into `draft_analysis/champion_updates.csv` (86 updates since 5.24; wiki V25.x/V26.x = OE 15.x/16.x; visual- and sound-only updates left out).
   - "new" (gameplay and visual updates, plus Aurelion Sol's comprehensive update): the champion-role chain is cut at that patch, so the reworked champion starts over at the prior. 81 chain links cut.
@@ -139,10 +153,14 @@ _Last updated: 2026-11-26. Living document from the initial brainstorm. Original
   - **What the Riot API allows (probed):** personal key (it doesn't expire; the 24-hour dev key has the same limits and stays unused, since using several keys to get around limits breaks Riot's policy). The binding limit is 100 requests / 2 min per routing value (kr, asia, euw1, europe, …), about 72k requests per day per region. Method limits (match-v5 2,000 / 10 s, league lists 30 / 10 s, entries 50 / 10 s) never bind. Match details are kept for about **two years, rolling** (late Dec 2024 still fetches, earlier ids 404). **A player's match list only holds their ~1,000 most recent games**: the top KR Challenger's list reaches back only to June 2026, while of 75 random GMs ~40% reach before April 2026, ~20% before 2026 and a few before mid-2025. Old weeks are reachable only through players who play little, so they shrink every day as those players keep playing.
   - **Plan (Arvind):** backfill everything reachable, then keep adding new patches as they come out. Max window (how many patches back to use) not decided yet. Collection runs newest and oldest together, so any window is a subset of what's collected.
   - **Elo (Arvind):** Platinum+ is fine as evidence, with higher elo counting more. Seeds per platform: all of Challenger/GM/Master (~11k, refreshed daily) plus random entry pages of Diamond, Emerald and Platinum (~4.1k each, tier and LP snapshotted once). Each match is tagged with the tier group of the seed whose list had it first (the lobby's elo, roughly; it's current rank, not rank at game time). Lower-tier players play less, so their lists reach further back (they found most of the early-2025 matches in the first minutes).
-  - **Collector:** one thread per platform (KR, EUW1, NA1 = asia, europe, americas buckets). Half of the requests page seeds' match lists while unpaged seeds remain (old weeks are disappearing; ids are kept once found), half fetch matches. Fetches go to the (week, tier group) cell with the fewest fetched matches relative to the group's share (master+ 0.4, diamond 0.3, emerald 0.2, platinum 0.1; changeable any time), oldest week first, so every week fills evenly. A match id's week is estimated by interpolating its number between fetched matches (ids are sequential per platform). Seeds are re-paged weekly for new games. Raw JSON is stored zlib-compressed in SQLite (~11 KB per match). Throughput: ~50 requests/min per platform, so ~35k matches/day across the three platforms while discovery runs, ~100k/day after.
+  - **Collector:** one thread per platform (KR, EUW1, NA1 = asia, europe, americas buckets). Half of the requests page seeds' match lists while unpaged seeds remain (old weeks are disappearing; ids are kept once found), half fetch matches. Fetches go to the (week, tier group) cell with the fewest fetched matches relative to the group's share (master+ 0.4, diamond 0.3, emerald 0.2, platinum 0.1; changeable any time), oldest week first, so every week fills evenly. A match id's week is estimated by interpolating its number between fetched matches (ids are sequential per platform). Seeds are re-paged weekly for new games. **Changed 2026-11-27 (Arvind: more of the recent data, less the further back):** a week's fetch target = group share × max(0.5^(age / 13 weeks), 0.25), with age counted from now so the emphasis follows new patches. The floor keeps every 2026 patch (test) and 2025 (tuning) covered. Discovery dropped from 50% to 15% of requests: after one evening, ~840k ids were queued against ~11k fetched. Fetches went from ~20 to ~29 per minute per platform (~125k matches/day total). Raw JSON is stored zlib-compressed in SQLite (~11 KB per match). Throughput: ~50 requests/min per platform, so ~35k matches/day across the three platforms while discovery runs, ~100k/day after.
   - **Ingest:** one row per game like `games.parquet` (no pick order: SoloQ bans are simultaneous and champion select order isn't recorded). Champion ids → Data Dragon display names, which match Oracle's Elixir's exactly. Patch = `gameVersion` major.minor with the minor zero-padded ("16.03"). Dropped: remakes (early surrender or < 5 min, ~2%), teams without exactly one player per `teamPosition`, other queues.
   - **Model, first version (built, not yet evaluated):** for each pro game, SoloQ strength of each picked champion-role on that game's patch, per tier group = logit of its SoloQ win rate, shrunk toward 50% with `--soloq` pseudo-games, **from SoloQ games before the pro game's day only** (as-of, so training and test games see the same kind of partial-patch data, and no leakage). Feature per group = blue − red sum; one learned weight per group (prior sd 1), so how much SoloQ counts and how much more high elo counts are learned. The v1 champion-patch chains stay and now hold the pro-specific part (the learned per-source offset, slowly drifting with τ = 40 patches). Pro games lag a patch by a week or more, so the patch's SoloQ data is usually plentiful by then. Why not SoloQ games as extra rows of the win equation: a learned scale between SoloQ and pro logits would be bilinear; as a feature it's one linear weight.
   - **Evaluation caveat:** SoloQ coverage starts Dec 2024 and is thin in early 2025, so tuning on 2024–25 really means 2025. Report coverage per patch.
+  - **2026-11-27 smoke test:**
+    - Data so far: 13,625 games ingested over 49 patches, ~280 per patch (master+ 5.3k, diamond 4.1k, emerald 2.7k, platinum 1.5k). Discovery has paged only ~850 of ~23,600 seed lists per region.
+    - `draft_model tune --soloq 100` runs end to end and scores 0.6029, the same as v1, as expected at ~3 games per champion-role per patch.
+    - When it's worth evaluating: discovery should finish in about a day. After that ~40 fetches/min per region is ~170k games/day across the three regions, ~3.5k per patch per day. About a week gives ~25k per patch, i.e. ~1,000+ games for a common champion-role (win-rate sd ~1.5 points, ~0.06 logits).
 - **Champion strength across sources:** shared strength + learned per-source offset (e.g. a pro offset). Pro offsets are expected to be fairly stable across patches (Azir/Kalista-type champions).
 - **Presence (pick + ban rate)** is a strength signal, especially in pro. The strongest champions get banned, so their win rate when picked is a biased sample.
 - **Side (blue/red)** term, varying by patch.
@@ -159,6 +177,44 @@ _Last updated: 2026-11-26. Living document from the initial brainstorm. Original
 - Fast and batched — search will call it millions of times.
 - Takes roles as input.
 - Reports data coverage/uncertainty, so search can't exploit barely-seen compositions.
+
+## Scorer + endgame solver (2026-11-26; `strength_table.py`, `scorer.py`, `endgame.py`)
+
+- **Strength table** per (fit cut, patch), built on draft model v1 (σ 0.12, τ 40, no presence/matchups), saved in `data/strength/`. A fit takes ~5 s (+11 s setup).
+  - Strength = the champion-role's state on the target patch, else its last earlier state × φ^gap (φ = e^(−1/40) per patch), else 0.
+  - **sd: Laplace (curvature of the fit) restricted to the champion chains.** Game curvature Σ p(1−p) + the chain prior is tridiagonal, so the exact inverse diagonal is cheap. This ignores coupling with ratings and other champions, so it's a bit too small. Forecast variance: φ^2k·var + σ²(1 − φ^2k).
+  - **sd floors around 0.07 even for champions with thousands of games**, against 0.12 for never-played. That's honest for this model: strength may drift ~0.027 per patch, so each patch's value is uncertain. So sd separates seen from unseen only weakly.
+  - Coverage = training games in that role, each weighted φ^(2·patches away), i.e. the share of their information that reaches the target patch (half-life ~14 patches).
+- **Scorer:**
+  - With roles: 12M drafts/s. Without roles: 2.75M/s, best assignment of each team by a dynamic program over filled-role sets (5× faster than the 120 permutations).
+  - Search values are a lower confidence bound, strength − κ·sd, with **κ = 1 by default**. κ barely changes the top of each role; it mostly drops thin-data picks (Nasus jng, Swain mid, Yasuo mid at ~30–60 coverage).
+  - **Role eligibility = coverage ≥ 5.** With "played at all", Lulu's one-off jungle game sat at the prior (0), which beat her weak support (−0.09). The solver put Lulu in the jungle and recommended Rell to her team. A champion with no role over the bar keeps its most-played role. Never-played champions may take any role. An ineligible slot costs 10 logits.
+- **Solver:**
+  - `minimax()`: general, for any scorer. All legal moves at the root. Deeper, the top 4 champions per (team, role it can still fill). That's exact for additive values (a champion outside the top 4 for a role always has a better one left, which is better for the picker and denies more), and a heuristic once pairwise terms exist. ~0.6 s for S4.
+  - `exact()`: additive fast path. Each team's value table over pairs of added champions, plus top-k "best remaining" lists, over all moves without pruning. ~0.07 s for S4.
+  - Output: top-k moves with win% under best play, drop to the next move, coverage, and the best continuation. CLI: `endgame recommend`. Before the endgame it only scores the picks so far.
+- **Validation (2026, monthly fits before each month, table at each game's patch):** 9,750 games with full pick order, 39,000 endgame decisions.
+  - Consistency: table scorer = `Model.predict_draft` + side to 4e-16. Pruned minimax = exact fast path to 2e-15 on 60 decisions.
+  - Where the pros' actual picks rank among all legal picks (κ = 1; κ = 0 in brackets):
+
+    | decision | top 1 | top 5 | median rank | mean regret (win-prob points) |
+    |---|---|---|---|---|
+    | S4 | 3.2% [2.3] | 12.8% [9.6] | 38 [53] | 4.1 [4.0] |
+    | F4 | 5.9% [4.7] | 12.9% [10.1] | 40 [53] | 3.4 [3.4] |
+    | F5 | 4.7% [3.1] | 17.6% [13.0] | 28 [41] | 4.4 [4.5] |
+    | S5 | 4.0% [3.1] | 17.9% [14.0] | 25 [38] | 4.1 [4.2] |
+
+    Pros agree with κ = 1 more than with κ = 0: they lean on well-known champions.
+  - **Regret vs outcomes: real but ~7–10× weaker than the model claims.**
+    - Logistic slope of the result on the regret difference: 0.43 logits per unit of win probability [0.00, 0.86], or 0.59 [0.13, 1.03] controlling for rating difference (bootstrap by series). Taken at face value, the model's own values would give ~4.
+    - In the 5,994 games where one team's regret was 2+ points larger, that team won 47.1%, against the ~8 points per team-game the model claims.
+    - Expected causes: the optimizer's curse (the best of ~150 noisy estimates is biased upward), no matchup/synergy terms, and pick-order bias (blind picks read low).
+  - Examples (Worlds 2026):
+    - Recommendations are a meta tier list plus denial: Rell, Ashe, Ornn, Qiyana, Akali, Cassiopeia show up everywhere.
+    - High-presence picks are rated low: Jhin bot −0.14, Pantheon jng −0.14, Jayce top −0.13, Corki −0.13, Ambessa top −0.17.
+    - TES's Pantheon (vs BLG, 10-30) ranks 105th, and their Jhin vs IG (09-17) 137th.
+    - Denial shows up as intended: TES with Renekton/Syndra/Lulu is told Qiyana, which fills its jungle and takes BLG's best jungler.
+  - **Not yet checked with Arvind** whether the tier list and the low ratings of Jhin, Pantheon and Jayce are plausible or a model failure. The pick-order bias above would push all of them down.
 
 ## Evaluation
 
@@ -189,7 +245,7 @@ _Last updated: 2026-11-26. Living document from the initial brainstorm. Original
 2. Interpretable draft model on top (champion-per-role + side + ratings + a few pairwise terms). Measure lift over the baseline.
 3. High-elo SoloQ data as priors.
 4. Patch-to-patch strength tracking.
-5. Exact endgame solver for the second pick phase.
+5. Exact endgame solver for the second pick phase. (Built 2026-11-26 on v1; see "Scorer + endgame solver".)
 6. Incomplete-draft evaluation + early-draft search (with generic pruning).
 7. Patch-note priors.
 

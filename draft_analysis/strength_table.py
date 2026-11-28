@@ -1,0 +1,186 @@
+"""Champion x role strength table for one patch, from a draft-model fit on games before a cut date.
+
+The draft tool needs every champion-role's strength on the patch being drafted, how sure the model is, and
+how much pro data is behind it, so search can't exploit a champion-role that won three games on noise.
+
+- Strength: the v1 model's state on the target patch (champions.ChampionStates). If the champion-role has no
+  state there, its last earlier state forecast with the Ornstein-Uhlenbeck decay: phi^gap x value, phi =
+  exp(-1 / tau) per patch. Never played in that role (or only on later patches): 0, the prior mean.
+- Uncertainty (sd): Laplace approximation (curvature of the fit around its best value) restricted to the
+  champion chains. Precision = game curvature sum p(1-p) of each state's training games + the chain prior,
+  which is tridiagonal per champion-role, so its exact inverse diagonal is cheap. Ignoring the coupling with
+  player ratings and other champions makes it slightly too small. Forecasting k patches ahead adds variance:
+  phi^2k x var + sigma^2 (1 - phi^2k), so it grows toward the prior's sigma^2.
+- Coverage: recency-weighted training games in that role, each weighted phi^(2 x patches away), the share of a
+  game's information the chain carries to the target patch (half-life ~14 patches at tau = 40).
+- Off-role: the fit includes the role-share term (champions.role_share, half-life OFFROLE days), so strength =
+  chain + the learned off-role weight for the champion's role share as of the cut. A champion-role the champion
+  has (nearly) never played in pro gets the "< 5%" weight (~-0.055) instead of sitting at the average. Its
+  weights' own uncertainty (~0.02) isn't added to sd. The model's per-game term uses role shares as of each
+  game's day, so for games after the cut the table's off-role part is an approximation.
+
+Fits (draft strengths, side, training-game probabilities) are saved to data/strength/fit_<cut>.npz, tables
+to data/strength/table_<cut>_<patch>.parquet. A fit takes ~15 s including setup.
+
+Usage:
+    python -m draft_analysis.strength_table [--cut 2026-06-01] [--patch 16.10]
+"""
+import argparse
+
+import numpy as np
+import pandas as pd
+from scipy.linalg import solve_banded
+
+from draft_analysis.champions import NEW_CHAMPION, ROLE_SHARE_BINS, ChampionStates, patch_key, patch_order, role_picks_at
+from draft_analysis.ingest import ROLES
+from draft_analysis.paths import DATA_DIR, PROCESSED_DIR
+
+STRENGTH_DIR = DATA_DIR / "strength"
+SIGMA, REVERT = 0.12, 40.0  # draft model v1
+OFFROLE = 90.0  # role-share half-life in days (90 and 365 tied in tuning)
+
+
+def fit_path(cut):
+    return STRENGTH_DIR / f"fit_{cut or 'all'}.npz"
+
+
+def fit(cuts):
+    """Fit the v1 draft model on games before each cut (None = all games), warm-starting each from the last.
+    Saves each fit, with the model's own predict_draft and off-role part for every game (for the scorer
+    consistency check)."""
+    from draft_analysis.draft_model import model_kwargs, setup
+    from draft_analysis.joint_ratings import Model
+
+    ctx = setup()
+    games = ctx[0]
+    model = Model(*ctx[1:4], **model_kwargs(ctx, SIGMA, REVERT, offrole=OFFROLE))
+    STRENGTH_DIR.mkdir(parents=True, exist_ok=True)
+    for cut in sorted(cuts, key=lambda c: c or "9999"):
+        n = len(games) if cut is None else int(np.searchsorted(games.date.to_numpy(), np.datetime64(cut)))
+        model.fit(n)
+        cs = model.cs
+        w = model.theta[model.draft0 + cs.S:-1]  # the role-share bins' weights
+        np.savez(fit_path(cut), strength=model.theta[model.draft0:model.draft0 + cs.S], side=model.side, offrole_w=w,
+                 p_train=1 / (1 + np.exp(-(model.A[:n] @ model.theta))), n_train=n,
+                 draft_pred=model.predict_draft(np.arange(len(games))), offrole_pred=model.X @ w)
+        print(f"fit before {cut or 'end'}: {n} games, side {model.side:+.3f}, off-role weights {np.round(w, 3)}")
+
+
+def load_fit(cut):
+    path = fit_path(cut)
+    if not path.exists() or "offrole_w" not in np.load(path):
+        fit([cut])
+    f = np.load(path)
+    return f["strength"], float(f["side"]), f["p_train"], int(f["n_train"]), f["offrole_w"]
+
+
+def patch_rank(games, patch):
+    """Rank of `patch` in the global patch order; a patch not in the data ranks where it would be inserted."""
+    keys = [patch_key(p) for p in patch_order(games)]
+    k = patch_key(patch)
+    return keys.index(k) if k in keys else int(np.searchsorted(np.array(keys, dtype="i,i"), np.array([k], dtype="i,i"))[0])
+
+
+def offrole_adjustment(games, names, w, end):
+    """champions x 5: the learned off-role weight for each champion-role's role share as of `end` (0 for 50%+)."""
+    known, picks = role_picks_at(games, OFFROLE, end)
+    p = np.zeros((len(names), 5))
+    ix = known.get_indexer(names)
+    p[ix >= 0] = picks[ix[ix >= 0]]
+    total = p.sum(1, keepdims=True)
+    share = p / np.maximum(total, 1e-9)
+    adj = np.zeros_like(share)
+    for k, (lo, hi) in enumerate(zip((0.0,) + ROLE_SHARE_BINS[:-1], ROLE_SHARE_BINS)):
+        adj[(share >= lo) & (share < hi)] = w[k]
+    adj[(total < NEW_CHAMPION).ravel()] = w[-1]
+    return adj
+
+
+def build_table(games, cs, strength, p_train, n_train, patch, offrole_w, end):
+    """One row per champion (any picked or banned) x role: strength (= chain + offrole), chain, offrole, sd,
+    coverage, games (raw training count)."""
+    S = cs.S
+    target = patch_rank(games, patch)
+    states = cs.states
+    pr = states.patch.to_numpy()
+
+    # Tridiagonal precision of all chain states: game curvature + Ornstein-Uhlenbeck chain prior.
+    W = cs.W[:n_train]
+    diag = W.multiply(W).T @ (p_train * (1 - p_train))
+    phi = np.exp(-cs.tr_patches / REVERT)
+    w = 1 / (SIGMA ** 2 * (1 - phi ** 2))
+    np.add.at(diag, cs.tr_to, w)
+    np.add.at(diag, cs.tr_from, w * phi ** 2)
+    diag[cs.first] += 1 / SIGMA ** 2
+    ab = np.zeros((3, S))
+    ab[1] = diag
+    ab[0, cs.tr_to] = -w * phi
+    ab[2, cs.tr_from] = -w * phi
+
+    # Last state at or before the target patch, per champion-role.
+    before = states[pr <= target]
+    last = before.groupby("champ_role").tail(1)
+    s_star = last.index.to_numpy()
+    var = np.zeros(len(s_star))
+    for a in range(0, len(s_star), 200):  # inverse-diagonal entries via unit right-hand sides
+        e = np.zeros((S, min(200, len(s_star) - a)))
+        e[s_star[a:a + 200], np.arange(e.shape[1])] = 1
+        var[a:a + e.shape[1]] = solve_banded((1, 1), ab, e, check_finite=False)[s_star[a:a + 200], np.arange(e.shape[1])]
+    gap = target - pr[s_star]
+    decay = np.exp(-gap / REVERT)
+    est = pd.DataFrame({"champ_role": last.champ_role.to_numpy(), "strength": decay * strength[s_star],
+                        "sd": np.sqrt(decay ** 2 * var + SIGMA ** 2 * (1 - decay ** 2))})
+
+    # Coverage from training games: each slot weighted by how much of its information reaches the target patch.
+    slot_state, slot_game = W.T.tocsr().nonzero()
+    cnt = pd.DataFrame({"champ_role": states.champ_role.to_numpy()[slot_state],
+                        "w": np.exp(-2 * np.abs(target - cs.game_patch[slot_game]) / REVERT)})
+    cov = cnt.groupby("champ_role").w.agg(coverage="sum", games="size")
+
+    names = sorted(set(games[[f"{s}_{r}_champion" for s in ("blue", "red") for r in ROLES]].stack())
+                   | set(games[[f"{s}_ban{i}" for s in ("blue", "red") for i in range(1, 6)]].stack().dropna()))
+    t = pd.DataFrame([(c, r, f"{c}|{r}") for c in names for r in ROLES], columns=["champion", "role", "champ_role"])
+    t = t.merge(est, on="champ_role", how="left").merge(cov, left_on="champ_role", right_index=True, how="left")
+    t = t.fillna({"strength": 0.0, "sd": SIGMA, "coverage": 0.0, "games": 0}).rename(columns={"strength": "chain"})
+    t["games"] = t.games.astype(int)
+    adj = offrole_adjustment(games, pd.Index(names), offrole_w, end)
+    t["offrole"] = adj[pd.Index(names).get_indexer(t.champion), pd.Index(ROLES).get_indexer(t.role)]
+    t["strength"] = t.chain + t.offrole
+    return t.drop(columns="champ_role")
+
+
+_CACHE = {}
+
+
+def load_table(cut=None, patch=None, games=None):
+    """Strength table for `patch` (default: the latest patch in the data) from the fit before `cut`, and the
+    fit's side term. Cached in data/strength/."""
+    games = pd.read_parquet(PROCESSED_DIR / "games.parquet") if games is None else games
+    patch = patch or patch_order(games)[-1]
+    path = STRENGTH_DIR / f"table_{cut or 'all'}_{patch}.parquet"
+    strength, side, p_train, n_train, offrole_w = load_fit(cut)
+    if path.exists():
+        return pd.read_parquet(path), side
+    if "cs" not in _CACHE:
+        _CACHE["cs"] = ChampionStates(games, reworks=False)
+    end = cut or games.date.max() + pd.Timedelta(days=1)
+    t = build_table(games, _CACHE["cs"], strength, p_train, n_train, patch, offrole_w, end)
+    t.to_parquet(path)
+    return t, side
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Champion x role strength table for a patch.")
+    parser.add_argument("--cut", help="fit on games before this date (default: all games)")
+    parser.add_argument("--patch", help="target patch (default: latest in the data)")
+    parser.add_argument("--role", choices=ROLES)
+    args = parser.parse_args()
+    t, side = load_table(args.cut, args.patch)
+    print(f"side (blue) {side:+.3f} logits")
+    t = t[t.games > 0] if args.role is None else t[(t.games > 0) & (t.role == args.role)]
+    print(t.sort_values("strength", ascending=False).head(25).round(3).to_string(index=False))
+    print(t.describe().round(3).to_string())
+
+
+if __name__ == "__main__":
+    main()

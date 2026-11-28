@@ -21,7 +21,7 @@ import numpy as np
 import pandas as pd
 
 from draft_analysis.baseline import TEST_START, WARMUP_END, features, log_loss, scores, walk_forward
-from draft_analysis.champions import SOLOQ_GROUPS, ChampionStates, matchup_pairs, presence, soloq_strength
+from draft_analysis.champions import SOLOQ_GROUPS, ChampionStates, matchup_pairs, presence, role_share, soloq_strength, synergy_pairs
 from draft_analysis.ingest import ROLES
 from draft_analysis.joint_ratings import Games, Model, lane_coefficients, lane_matchups, walk_forward_diffs
 from draft_analysis.leagues import home_leagues
@@ -46,9 +46,11 @@ def presence_features(games, half_life):
     return np.stack([pick[:, :5].sum(1) - pick[:, 5:].sum(1), ban[:, :5].sum(1) - ban[:, 5:].sum(1)], 1)
 
 
-def model_kwargs(ctx, sigma, revert, half_life=0, lane_sd=0, cross_sd=0, jump=None, soloq=0):
+def model_kwargs(ctx, sigma, revert, half_life=0, lane_sd=0, cross_sd=0, jump=None, soloq=0, syn_sd=0, syn_other_sd=0, offrole=0):
     """sigma=0: no champion-patch chains. half_life=0: no presence terms (1 = prior sd of their weights).
     lane_sd / cross_sd: prior sd of lane / cross-role matchup pairs, 0 = off.
+    syn_sd / syn_other_sd: prior sd of same-team synergy pairs, bot-sup/jng-mid/jng-sup / the other role pairs, 0 = off.
+    offrole: 0 = off; else role-share bins (champions.role_share) with this half-life in days, one learned weight each (prior sd 1).
     jump: None = ignore reworks; else reworks cut chains ("new") or allow a jump of this sd ("changed").
     soloq: 0 = off; else SoloQ strength per tier group (champions.soloq_strength, shrunk with this many pseudo-games),
     one learned weight per group (prior sd 1). The champion-patch chains then hold the pro-specific part."""
@@ -60,21 +62,26 @@ def model_kwargs(ctx, sigma, revert, half_life=0, lane_sd=0, cross_sd=0, jump=No
     for sd, cross in ((lane_sd, False), (cross_sd, True)):
         if sd:
             kw["extra"].append((matchup_pairs(games, cross)[0], sd))
+    for sd, key in ((syn_sd, True), (syn_other_sd, False)):
+        if sd:
+            kw["extra"].append((synergy_pairs(games, key)[0], sd))
+    if offrole:
+        kw["extra"].append((role_share(games, offrole), 1.0))
     if soloq:
         kw["extra"].append((soloq_strength(games, ctx[6], soloq), 1.0))
     return kw
 
 
-def cached_walk(ctx, sigma, revert, half_life, freq, end=None, lane_sd=0, cross_sd=0, jump=None, soloq=0):
+def cached_walk(ctx, sigma, revert, half_life, freq, end=None, lane_sd=0, cross_sd=0, jump=None, soloq=0, syn_sd=0, syn_other_sd=0, offrole=0):
     """(rating diff, draft diff, side) per game from a walk-forward run."""
-    tag = "".join(f"_{k}{v}" for k, v in (("h", half_life), ("l", lane_sd), ("x", cross_sd)) if v) + (f"_rw{jump}" if jump is not None else "")
+    tag = "".join(f"_{k}{v}" for k, v in (("h", half_life), ("l", lane_sd), ("x", cross_sd), ("y", syn_sd), ("yo", syn_other_sd), ("o", offrole)) if v) + (f"_rw{jump}" if jump is not None else "")
     tag += f"_sq{soloq}n{len(ctx[6])}" if soloq else ""  # SoloQ data keeps growing: key on its size
     path = CACHE / f"{freq}_{end or 'all'}_s{sigma}_r{revert}{tag}.npz"
     if path.exists():
         return np.load(path)["out"]
     idx, lanes, coef = ctx[1:4]
     t = time.time()
-    out = walk_forward_diffs(idx, lanes, coef, end=end, freq=freq, **model_kwargs(ctx, sigma, revert, half_life, lane_sd, cross_sd, jump, soloq))
+    out = walk_forward_diffs(idx, lanes, coef, end=end, freq=freq, **model_kwargs(ctx, sigma, revert, half_life, lane_sd, cross_sd, jump, soloq, syn_sd, syn_other_sd, offrole))
     print(f"  walk-forward {path.stem}: {time.time() - t:.0f}s")
     CACHE.mkdir(parents=True, exist_ok=True)
     np.savez(path, out=out)
@@ -85,15 +92,15 @@ def sigmoid(x):
     return 1 / (1 + np.exp(-x))
 
 
-def tune(ctx, sigmas, reverts, half_lives, lane_sds, cross_sds, jumps, soloqs=(0,)):
+def tune(ctx, sigmas, reverts, half_lives, lane_sds, cross_sds, jumps, soloqs=(0,), syn_sds=(0,), syn_other_sds=(0,), offroles=(0,)):
     """Raw model log loss (sigmoid(side + ratings + draft), no recalibration) on 2024-25, weekly refits."""
     games = ctx[0]
     m = ((games.date >= WARMUP_END) & (games.date < TEST_START)).to_numpy()
     y = games.blue_win.to_numpy()[m]
-    settings = [(0, 0, 0, 0, 0, None, 0)] + list(itertools.product(sigmas, reverts, half_lives, lane_sds, cross_sds, jumps, soloqs))
-    for sigma, revert, h, l, x, j, q in settings:
-        diff, draft, side = cached_walk(ctx, sigma, revert, h, "W", end=TEST_START, lane_sd=l, cross_sd=x, jump=j, soloq=q)[:, m]
-        print(f"sigma={sigma} revert={revert} half_life={h} lane_sd={l} cross_sd={x} jump={j} soloq={q}: log loss {log_loss(y, sigmoid(side + diff + draft)):.4f}, "
+    settings = [(0, 0, 0, 0, 0, None, 0, 0, 0, 0)] + list(itertools.product(sigmas, reverts, half_lives, lane_sds, cross_sds, jumps, soloqs, syn_sds, syn_other_sds, offroles))
+    for sigma, revert, h, l, x, j, q, sy, so, o in settings:
+        diff, draft, side = cached_walk(ctx, sigma, revert, h, "W", end=TEST_START, lane_sd=l, cross_sd=x, jump=j, soloq=q, syn_sd=sy, syn_other_sd=so, offrole=o)[:, m]
+        print(f"sigma={sigma} revert={revert} half_life={h} lane_sd={l} cross_sd={x} jump={j} soloq={q} syn_sd={sy} syn_other_sd={so} offrole={o}: log loss {log_loss(y, sigmoid(side + diff + draft)):.4f}, "
               f"draft only {log_loss(y, sigmoid(side + draft)):.4f}, side only {log_loss(y, sigmoid(side)):.4f}, "
               f"draft sd {draft.std():.3f}")
 
@@ -109,10 +116,11 @@ def paired_bootstrap(y, p_base, p_new, groups, n=2000, seed=0):
     return gains.mean(), np.percentile(gains, [2.5, 97.5]), float(np.mean(gains <= 0))
 
 
-def test(ctx, sigma, revert, half_life, lane_sd=0, cross_sd=0, ref=None, jump=None, soloq=0):
+def test(ctx, sigma, revert, half_life, lane_sd=0, cross_sd=0, ref=None, jump=None, soloq=0, syn_sd=0, syn_other_sd=0, offrole=0):
     games = ctx[0]
     base = cached_walk(ctx, *(ref or (0, 0, 0)), "D")
-    new = cached_walk(ctx, sigma, revert, half_life, "D", lane_sd=lane_sd, cross_sd=cross_sd, jump=jump, soloq=soloq)
+    new = cached_walk(ctx, sigma, revert, half_life, "D", lane_sd=lane_sd, cross_sd=cross_sd, jump=jump, soloq=soloq,
+                      syn_sd=syn_sd, syn_other_sd=syn_other_sd, offrole=offrole)
     X = features(games, {})
     X["base_diff"], X["diff"], X["draft"] = np.nan_to_num(base[0]), np.nan_to_num(new[0]), np.nan_to_num(new[1])
     X["both"] = X["diff"] + X["draft"]
@@ -136,7 +144,7 @@ def test(ctx, sigma, revert, half_life, lane_sd=0, cross_sd=0, ref=None, jump=No
         preds[name] = p = p.to_numpy()
         rows[name] = scores(y[t], p[t]) | {"cross_log_loss": log_loss(y[t & cross], p[t & cross])}
         print(f"{name}: last recalibration {dict(zip(cols, np.round(model.coef_[0], 3)))}, intercept {model.intercept_[0]:+.3f}")
-    print(f"\n2026 test, sigma={sigma} revert={revert} half_life={half_life} lane_sd={lane_sd} cross_sd={cross_sd}"
+    print(f"\n2026 test, sigma={sigma} revert={revert} half_life={half_life} lane_sd={lane_sd} cross_sd={cross_sd} syn_sd={syn_sd} syn_other_sd={syn_other_sd}"
           f"{f', bar = sigma/revert/half_life {ref}' if ref else ''}: {t.sum()} games, {(t & cross).sum()} cross-league")
     print(pd.DataFrame(rows).T.round(4).to_string())
     raw = {"raw model sigmoid(side + ratings + draft)": sigmoid(new[2] + new[0] + new[1]),
@@ -213,15 +221,18 @@ def main():
     parser.add_argument("--half-life", type=float, nargs="+", default=[0], help="presence (pick/ban rate) half-life in days, 0 = off")
     parser.add_argument("--lane-sd", type=float, nargs="+", default=[0], help="prior sd of lane matchup pairs (logits), 0 = off")
     parser.add_argument("--cross-sd", type=float, nargs="+", default=[0], help="prior sd of cross-role matchup pairs (logits), 0 = off")
+    parser.add_argument("--syn-sd", type=float, nargs="+", default=[0], help="prior sd of bot-sup / jng-mid / jng-sup synergy pairs, 0 = off")
+    parser.add_argument("--syn-other-sd", type=float, nargs="+", default=[0], help="prior sd of the other same-team role pairs, 0 = off")
+    parser.add_argument("--offrole", type=float, nargs="+", default=[0], help="role-share bins with this half-life in days, 0 = off")
     parser.add_argument("--jump", type=float, nargs="+", default=[None], help="use reworks; prior sd of the strength jump at gameplay updates")
     parser.add_argument("--soloq", type=float, nargs="+", default=[0], help="SoloQ strength features, shrunk with this many pseudo-games, 0 = off")
     parser.add_argument("--bar", type=float, nargs=3, help="test: compare against this sigma, revert, half_life instead of ratings only")
     args = parser.parse_args()
     ctx = setup()
     if args.mode == "tune":
-        tune(ctx, args.sigma, args.revert, args.half_life, args.lane_sd, args.cross_sd, args.jump, args.soloq)
+        tune(ctx, args.sigma, args.revert, args.half_life, args.lane_sd, args.cross_sd, args.jump, args.soloq, args.syn_sd, args.syn_other_sd, args.offrole)
     elif args.mode == "test":
-        test(ctx, args.sigma[0], args.revert[0], args.half_life[0], args.lane_sd[0], args.cross_sd[0], args.bar, args.jump[0], args.soloq[0])
+        test(ctx, args.sigma[0], args.revert[0], args.half_life[0], args.lane_sd[0], args.cross_sd[0], args.bar, args.jump[0], args.soloq[0], args.syn_sd[0], args.syn_other_sd[0], args.offrole[0])
     else:
         champion_table(ctx, args.sigma[0], args.revert[0], args.half_life[0], jump=args.jump[0], soloq=args.soloq[0])
 

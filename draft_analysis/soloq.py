@@ -4,7 +4,8 @@ What the API allows (probed 2026-11-26, personal key: 20 requests/s and 100 per 
 - Match details are kept for about two years, on a rolling basis (late Dec 2024 still fetches, earlier ids 404).
 - A player's match list only holds their ~1,000 most recent games. So old weeks can only be reached through
   players who play little, and they get harder to reach every day. Discovery (paging the seeds' match lists)
-  therefore runs early, ids are kept once found, and fetches go to the least-filled week first (oldest first).
+  therefore starts early and ids are kept once found. Fetch targets favour recent weeks (they matter most),
+  with a floor so every patch keeps some coverage.
 - Rate limits count per routing value (kr, asia, euw1, europe, ...), so each platform runs in its own thread
   with its own limiters, synced to the server's counts from the response headers.
 
@@ -188,11 +189,12 @@ class Crawler:
     Fetches are spread over (week, tier group) cells: the cell with the fewest fetched matches relative to its
     group's share goes first, oldest week first on ties, so every week fills evenly and each group gets its share."""
 
-    def __init__(self, platform, key, start_ts, cap, shares, stop):
+    def __init__(self, platform, key, start_ts, cap, shares, stop, half_life=13, floor=0.25, discovery=0.15):
         self.platform, self.region, self.prefix = platform, REGION[platform], platform + "_"
         self.host = platform.lower()
         self.api, self.db, self.stop = Api(key), connect(platform), stop
         self.start_ts, self.cap, self.shares = start_ts, cap, shares
+        self.half_life, self.floor, self.discovery_share = half_life, floor, discovery
         self.discovery = [0] * len(GROUP_NAMES)  # discovery requests per tier group
         self.discovery_requests = self.fetch_requests = 0
         self.fetched_since_estimate = 0
@@ -300,10 +302,15 @@ class Crawler:
 
     # --- matches ---
     def neediest_cell(self):
-        """(week, group) with queued ids and the fewest fetched matches for its group's share, oldest week first on
-        ties, below the cap. "any" before there are enough fetched matches to place ids in weeks; False if none."""
-        start_week = week_of(self.start_ts)
-        ok = [(f / self.shares[g], w if w is not None else -1, g, w) for (w, g), (f, q) in self.counts.items()
+        """(week, group) with queued ids and the fewest fetched matches for its target, oldest week first on ties,
+        below the cap. "any" before there are enough fetched matches to place ids in weeks; False if none.
+
+        Target = group share x week weight. Recent weeks matter most for a live draft tool (Arvind), so a week's
+        weight halves every `half_life` weeks of age, measured from now, so the emphasis follows new patches. It
+        never drops below `floor`, because the 2026 test and 2025 tuning still need every patch covered."""
+        start_week, now_week = week_of(self.start_ts), week_of(time.time())
+        weight = lambda w: 1.0 if w is None else max(0.5 ** ((now_week - w) / self.half_life), self.floor)
+        ok = [(f / (self.shares[g] * weight(w)), w if w is not None else -1, g, w) for (w, g), (f, q) in self.counts.items()
               if q > 0 and self.shares[g] and f < self.cap * self.shares[g] and (w is None or w >= start_week)]
         if not ok:
             return False
@@ -351,8 +358,10 @@ class Crawler:
                 self.refresh_seeds()
             cell = self.neediest_cell()
             unpaged = self.db.execute("SELECT 1 FROM players WHERE paged IS NULL LIMIT 1").fetchone()
-            # While seeds are still unpaged, half the requests go to discovery (old weeks are disappearing).
-            want_discovery = cell is False or (unpaged and self.discovery_requests <= self.fetch_requests)
+            # While seeds are still unpaged, a share of requests goes to discovery: ids are already plentiful, but old
+            # weeks are only reachable through deep pages of low-activity players' lists, which shrink every day.
+            ratio = self.discovery_share / (1 - self.discovery_share)
+            want_discovery = cell is False or (unpaged and self.discovery_requests <= ratio * self.fetch_requests)
             player = self.next_player() if want_discovery else None
             if player:
                 self.page_player(*player)
@@ -370,7 +379,7 @@ class Crawler:
                 last_log, reqs_at_log = time.time(), self.api.requests
 
 
-def crawl(platforms, start, cap, shares):
+def crawl(platforms, start, cap, shares, half_life, floor, discovery):
     if PID_FILE.exists():
         pid = int(PID_FILE.read_text())
         try:
@@ -385,12 +394,13 @@ def crawl(platforms, start, cap, shares):
     signal.signal(signal.SIGINT, lambda *_: stop.set())
     key, start_ts = api_key(), datetime.fromisoformat(start).replace(tzinfo=timezone.utc).timestamp()
     log(f"crawl start: {platforms}, matches from {start}, cap {cap} per platform-week, group shares "
-        + ", ".join(f"{n} {s}" for n, s in zip(GROUP_NAMES, shares)))
+        + ", ".join(f"{n} {s}" for n, s in zip(GROUP_NAMES, shares))
+        + f", week weight half-life {half_life} weeks (floor {floor}), discovery share {discovery}")
 
     def worker(platform):
         while not stop.is_set():
             try:
-                Crawler(platform, key, start_ts, cap, shares, stop).run()
+                Crawler(platform, key, start_ts, cap, shares, stop, half_life, floor, discovery).run()
             except KeyRejected as e:
                 log(f"{platform}: API key rejected ({e}); stopping everything")
                 stop.set()
@@ -442,11 +452,14 @@ def main():
     parser.add_argument("--platforms", nargs="+", default=["KR", "EUW1", "NA1"])
     parser.add_argument("--start", default="2024-12-01", help="earliest game date to keep (UTC)")
     parser.add_argument("--cap", type=int, default=20000, help="max matches per platform per week (all groups)")
+    parser.add_argument("--half-life", type=float, default=13, help="weeks for a week's fetch target to halve with age")
+    parser.add_argument("--floor", type=float, default=0.25, help="lowest week weight (relative to the current week)")
+    parser.add_argument("--discovery", type=float, default=0.15, help="share of requests for paging match lists while seeds remain")
     parser.add_argument("--shares", type=float, nargs=4, default=[0.4, 0.3, 0.2, 0.1],
                         help="share of requests for " + " / ".join(GROUP_NAMES) + " (0 = skip the group)")
     args = parser.parse_args()
     if args.mode == "crawl":
-        crawl(args.platforms, args.start, args.cap, args.shares)
+        crawl(args.platforms, args.start, args.cap, args.shares, args.half_life, args.floor, args.discovery)
     elif args.mode == "status":
         status(args.platforms)
     else:
