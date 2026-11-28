@@ -20,7 +20,11 @@ Predict the win probability of a League of Legends **pro draft** (picks/bans), t
    - Strength table per patch with Laplace sd and recency-weighted coverage. Batched scorer: 12M drafts/s with roles, 2.75M/s with best assignment. Search values strength − 1·sd. A role counts only with coverage ≥ 5. Table strength includes a learned off-role term (a pick in a role under 5% of the champion's pro picks: −0.054 logits).
    - Exact minimax for S4, F4+F5, S5: a general solver plus an additive fast path that agree to 1e-15.
    - On 2026, pros' endgame picks rank a median 25–40th, with ~4 points of regret per pick. Regret predicts losses only ~7–10× more weakly than the model claims. The champion tier list hasn't been checked with the user yet (design_notes "Scorer + endgame solver").
-7. Later: patch-to-patch strength tracking, early-draft search, patch-note priors.
+7. Done (2026-11-27): early-draft search (`search.py`).
+   - Phase-2 bans solved exactly; checked against wider candidate sets, gap 0.
+   - Phase 1: a 2-deep search with greedy rollouts to the exact endgame. Its choice gives up ~0.1 points vs exact where checkable; phase-1 values are noisy at ~0.5 points.
+   - On 240 sampled 2026 games pros' bans cost ~0.4–0.7 points and picks ~4 points each by the model's count.
+8. Later: patch-to-patch strength tracking, patch-note priors, series-level fearless planning.
 
 ## Layout and commands
 
@@ -40,6 +44,7 @@ Python 3.12 venv in `.venv/` (`pip install -r requirements.txt`). Run modules fr
 | `draft_analysis/strength_table.py` | v1 fit before a cut → champion × role strength, sd, coverage for one patch; fits and tables cached in `data/strength/` | `.venv/bin/python -m draft_analysis.strength_table [--cut 2026-06-01] [--patch 16.20] [--role jng]` (~15 s) |
 | `draft_analysis/scorer.py` | batched completed-draft scorer (with or without roles), lower-bound search values, role eligibility | library |
 | `draft_analysis/endgame.py` | exact endgame minimax (general + additive fast path), live-draft CLI, 2026 validation | `.venv/bin/python -m draft_analysis.endgame recommend --first-pick red --blue "A,B,C" --red "D,E,F" --bans "..." [--fearless "..."] [--patch]` (~1 s); `... endgame validate` (~6 min) |
+| `draft_analysis/search.py` | whole-draft recommendations: exact phase-2 ban search, shallow search with greedy rollouts in phase 1, validation, walkthrough of a real draft | `.venv/bin/python -m draft_analysis.search recommend --first-pick red --blue-bans "A,B" --red-bans "C" --blue-picks "" --red-picks "" [--fearless] [--patch]` (~1–5 s); `... search validate -n 240` (~4 min); `... search example [-n ROW]` |
 | `draft_analysis/soloq.py` | Riot API crawler: Platinum+ ranked solo matches → `data/raw/soloq/{platform}.sqlite` (raw JSON, resumable). Key from `.env` `RIOT_API_KEY` (personal key, 100 req / 2 min per region). Runs detached for days | `nohup .venv/bin/python -m draft_analysis.soloq crawl >> data/raw/soloq/crawl.log 2>&1 &`, then `... soloq status` / `... soloq stop` (never `pkill -f`) |
 | `draft_analysis/soloq_ingest.py` | crawled matches → `data/processed/soloq_games.parquet` (incremental) | `.venv/bin/python -m draft_analysis.soloq_ingest` |
 | `draft_analysis/joint_ratings.py` | joint player ratings (all games at once, lane stats with champion terms), daily walk-forward test, league levels, within-role rankings with uncertainty | `.venv/bin/python -m draft_analysis.joint_ratings [--no-lanes]` (~8 min / ~3 min, 8 processes) |

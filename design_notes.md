@@ -145,6 +145,18 @@ _Last updated: 2026-11-26. Living document from the initial brainstorm. Original
       - The chains still match `Model.predict_draft` to 3e-16. The off-role part uses shares at the cut rather than at each game's day: mean gap 0.002 logits, max 0.11.
       - Validation (κ = 1) barely moves: pros' picks rank median 33/35/21/19 (S4/F4/F5/S5; was 38/40/28/25) and top-5 13–20%. Regret vs outcome slope 0.65 [0.19, 1.10] with rating control (was 0.59).
       - It doesn't flip the TES vs IG line: still Rell, then Ornn, with Locke bot and Ambessa mid. Search values: Locke bot −0.14 vs mid −0.24, Ambessa mid −0.19 vs top −0.24. The data says both are weak enough in their main roles (197 and 1,498 weighted games) that a penalized, barely-seen role still looks better. That's what the pro data shows; it can't tell whether Locke bot really works.
+  - **Pick-order bias (2026-11-27, `--order`, `--late-sd`; `champions.counterpick_order`, `champions.pick_lateness`): checked, explains little, no prediction gain, left out.** Arvind's hypothesis was that champions picked blind get countered and read low.
+    - Raw (2022+): the team holding the lane counterpick wins 49.4–50.0% in every role, confounded with side, since S is usually red. Blind-pick share vs win rate over 177 champion-roles with 300+ games: corr +0.09.
+    - Suspects, win rate blind / countering:
+      - Pantheon jng (63% blind) 47.3% / 50.8%, fits the hypothesis.
+      - Jayce top (63%) 48.6% / 50.1%.
+      - Jhin (31% blind) 45.8% / 47.5%: order doesn't explain it.
+      - Rumble top (83% blind) wins 55%.
+    - Per-role counterpick weight, fit jointly: top +0.037 ± 0.010 (~1 point), mid +0.016 ± 0.010, jng/bot/sup ~0. Strengths barely move (max shift 0.026: Jayce top −0.139 → −0.120, Rumble +0.04 → +0.07; Jhin, Pantheon, Corki unchanged). **So the low ratings of Jhin/Pantheon/Corki are what pro results say, not a blind-pick artifact.** Tuning 0.6029 with or without.
+    - Per-champion-role lateness (Arvind: "how late it's generally picked"): weight on (enemy picks visible − 2.5)/2.5, one per champion-role, prior sd 0.03/0.06/0.12 → 0.6029/0.6031/0.6036.
+      - The learned weights are League-plausible: want a late pick Pyke +0.20, Malphite top +0.13, Draven +0.12, Gwen top +0.11, Blitzcrank +0.11; fine blind Yuumi −0.17, Karthus jng −0.15, Corki −0.13, Shen sup −0.13, Ambessa top −0.10.
+      - But they don't predict held-out games, so they're mostly noise at pro volume. Team-wide lateness isn't identified: every team sees 12 or 13 enemy picks in total, the same as first pick.
+    - Next (Arvind): how a champion matches into all 5 enemies. Cross-role counter pairs already failed on pro data; the embedding version (synergy.py extended with an enemy-interaction term) waits for SoloQ like synergy.
   - **Embedding synergy (in progress 2026-11-27, `synergy.py`, CPU PyTorch).** Residual on v1's walk-forward logit (weekly 2018–23 run cached as `W_2018-01-01_2024-01-01_s0.12_r40.0.npz`): synergy(team) = g(Σ vectors) − Σ g(each alone), one prior sd on all weights, dim 8, quarterly refits on 2024–25 (~95 s per setting). First grid: sd 0.1 → 0.6029 (collapses to no synergy), 0.3 → 0.6834, 0.6 → 0.6977 (memorizes training games). Next: sd 0.15–0.25, smaller dims (2–4), and check whether anything between helps at all.
   - **Takeaway (Arvind agrees): pro data runs out at pairwise terms.** Next data source: high-elo SoloQ, for matchup and synergy evidence in volume, with a learned pro offset.
 - **Reworks (from Arvind, 2026-11-26; `--jump`): built, prediction-neutral.** A big rework makes a champion essentially new (Dr. Mundo 2021). List from https://wiki.leagueoflegends.com/en-us/Champion_update, curated into `draft_analysis/champion_updates.csv` (86 updates since 5.24; wiki V25.x/V26.x = OE 15.x/16.x; visual- and sound-only updates left out).
@@ -219,6 +231,37 @@ _Last updated: 2026-11-26. Living document from the initial brainstorm. Original
     - Denial shows up as intended: TES with Renekton/Syndra/Lulu is told Qiyana, which fills its jungle and takes BLG's best jungler.
   - **Not yet checked with Arvind** whether the tier list and the low ratings of Jhin, Pantheon and Jayce are plausible or a model failure. The pick-order bias above would push all of them down.
 
+## Early-draft search (2026-11-27, `search.py`)
+
+- **Whole-draft recommendations** for whoever is on the clock. Values are minimax under the draft model: blue win logit, side + draft, equal teams, strength − κ·sd. `search recommend` takes each team's bans and picks so far in their own order ("none" = no ban) and replays the draft order from first-pick side.
+  - Endgame: `endgame.minimax`, exact.
+  - Phase-2 bans: exact.
+  - Phase 1: shallow search.
+- **Phase-2 bans (S F S F, then the endgame): exact.**
+  - With additive values, a champion outside the top n per (team, open role), n = removals left (bans + picks), always has a better one left. So banning it equals not banning (PASS), and nobody ever picks it.
+  - Search: alpha-beta over those candidates + PASS, memo on the available set. The leaves are the endgame on its own exact pool (top 4 per team and role), using pair-value tables computed once per decision, since picks don't change during these bans.
+  - Check on 8 real 2026 states: 3 more candidates per (team, role) change no value (gap 0). 0.3–5 s per first phase-2 ban.
+- **Phase 1 (bans and picks 1–6): shallow search.** Alpha-beta 2 moves deep over the 6 best candidates per move, the 20 best at the root.
+  - Leaves: play greedily to the endgame, then solve the endgame exactly.
+    - Greedy pick = own value (best open role given the current assignment) + denial of the opponent's best.
+    - Greedy ban = the opponent's denial minus our own, ties to the opponent's most valuable.
+    - Candidate bans are ordered by value to the opponent.
+  - First version bug: with empty teams every denial is 0, so rollout bans fell on the alphabetically first champion (effectively passes). Fixing it cut the depth instability from 0.85 to 0.56 points.
+  - Calibrated against the exact answer at phase-2 first bans (12–20 real 2026 states): the depth-2 choice gives up 0.09–0.10 win-probability points vs the exact best, and values states within ~0.3–0.5 points. Depth 3 was no better, depth 1 worse.
+  - In phase 1 the rollouts are long, and state values move ~0.5 points (max 1.3) between depths 1 and 3. **Differences under ~0.5 points between phase-1 moves are noise.**
+- **Validation (240 sampled 2026 games, monthly fits, `search validate`).** Pros' moves ranked among the searched moves (phase 1: the 20 best-looking + the actual; phase 2: every distinct ban):
+
+  | phase | top 1 | top 5 | median rank | mean regret (pts) |
+  |---|---|---|---|---|
+  | phase-1 bans | 3.8% | 29% | 8 | 0.69 |
+  | phase-1 picks | 3.8% | 10% | 21 | 3.95 |
+  | phase-2 bans | 7.0% | 86% | 4 | 0.43 |
+
+  - Bans matter little under the model: most legal bans are near-equivalent, especially in phase 2.
+  - Picks cost ~4 points each by the model's count, in phase 1 as in the endgame: the same tier-list disagreement (Qiyana, Ashe, Ornn, Rell recommended over and over).
+- Example (`search example`, TES vs BLG, Worlds 2026-10-30): the solver wants Qiyana, Ashe or Ornn at nearly every pick. It rates TES's Syndra, Lulu, Renekton and Pantheon and BLG's Renata, Ambessa and Kalista at 4–8 points each. TES won.
+- Not done: a regret vs outcome check for phase 1 (240 games is too few), series-level fearless planning, pick-prediction pruning.
+
 ## Evaluation
 
 - Always split by time: train on patches ≤ N, test on patch N+1. Never random splits (they leak across patches).
@@ -249,7 +292,7 @@ _Last updated: 2026-11-26. Living document from the initial brainstorm. Original
 3. High-elo SoloQ data as priors.
 4. Patch-to-patch strength tracking.
 5. Exact endgame solver for the second pick phase. (Built 2026-11-26 on v1; see "Scorer + endgame solver".)
-6. Incomplete-draft evaluation + early-draft search (with generic pruning).
+6. Incomplete-draft evaluation + early-draft search (with generic pruning). (Built 2026-11-27: exact phase-2 bans, shallow search with greedy rollouts in phase 1; see "Early-draft search".)
 7. Patch-note priors.
 
 ## Later / out of scope for now

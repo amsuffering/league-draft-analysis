@@ -204,6 +204,62 @@ def role_picks_at(games, half_life_days, end):
     return names, picks
 
 
+PICK_POSITION = {"F": (1, 4, 5, 8, 9), "S": (2, 3, 6, 7, 10)}  # overall pick slot of each team's 1st..5th pick
+
+
+def counterpick_order(games):
+    """games x 5 roles: +1 if blue picked its laner after red's laner (blue had the counterpick), -1 if red did,
+    0 when pick order is missing. Pick slots come from first_pick_side (F picks 1, 4, 5, 8, 9; S picks 2, 3, 6,
+    7, 10), not from side.
+
+    Why: a champion picked blind can be countered and one picked last can counter, so a champion usually picked
+    early reads weaker than it is (Arvind). With one learned weight per role in the win equation, the champion
+    strengths no longer have to carry that.
+    """
+    out = np.zeros((len(games), 5))
+    fp = games.first_pick_side.fillna("").str.lower().to_numpy()
+    slot = {}
+    for s in ("blue", "red"):
+        picks = games[[f"{s}_pick{i}" for i in range(1, 6)]].to_numpy()
+        pos = np.where((fp == s)[:, None], np.array(PICK_POSITION["F"])[None], np.array(PICK_POSITION["S"])[None])
+        slot[s] = np.zeros((len(games), 5))
+        for k, r in enumerate(ROLES):
+            hit = picks == games[f"{s}_{r}_champion"].to_numpy()[:, None]
+            slot[s][:, k] = np.where(hit.any(1), (pos * hit).sum(1), 0)
+    known = (slot["blue"] > 0) & (slot["red"] > 0) & (fp != "")[:, None]
+    out[known] = np.sign(slot["blue"] - slot["red"])[known]
+    return out
+
+
+ENEMIES_SEEN = {1: 0, 2: 1, 3: 1, 4: 2, 5: 2, 6: 3, 7: 3, 8: 4, 9: 4, 10: 5}  # enemy picks visible at each slot
+
+
+def pick_lateness(games):
+    """games x champion-roles: how late each picked champion-role was picked, as (columns, names).
+
+    Entry = +-(enemies visible when picked - 2.5) / 2.5, from -1 (first pick, nothing seen) to +1 (last pick, all 5
+    seen); + for blue's picks, - for red's; 0 when pick order is missing. One learned weight per champion-role, so
+    a champion that needs information (Pantheon jungle loses blind) gets a positive weight and a safe blind pick
+    ~0. Team-wide lateness isn't identified: every team sees 12 (first pick team) or 13 enemy picks in total.
+    """
+    fp = games.first_pick_side.fillna("").str.lower().to_numpy()
+    rows, keys, vals = [], [], []
+    for s, sign in (("blue", 1.0), ("red", -1.0)):
+        picks = games[[f"{s}_pick{i}" for i in range(1, 6)]].to_numpy()
+        pos = np.where((fp == s)[:, None], np.array(PICK_POSITION["F"])[None], np.array(PICK_POSITION["S"])[None])
+        for r in ROLES:
+            champ = games[f"{s}_{r}_champion"].to_numpy()
+            hit = picks == champ[:, None]
+            ok = hit.any(1) & (fp != "")
+            slot = (pos * hit).sum(1)[ok]
+            rows.append(np.where(ok)[0])
+            keys.append(champ[ok] + "|" + r)
+            vals.append(sign * (np.vectorize(ENEMIES_SEEN.get)(slot) - 2.5) / 2.5)
+    rows, keys, vals = np.concatenate(rows), np.concatenate(keys), np.concatenate(vals)
+    names, col = np.unique(keys, return_inverse=True)
+    return sp.csr_matrix((vals, (rows, col)), shape=(len(games), len(names))), names
+
+
 def matchup_pairs(games, cross_role=False):
     """games x pairs: one antisymmetric term per pair of opposing champion-roles, as (columns, pair names).
 

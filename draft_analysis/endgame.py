@@ -137,11 +137,14 @@ def _best_excluding(order, values, excluded):
     return values[picked]
 
 
-def exact(scorer, draft):
-    """Additive fast path: blue win logit under best play after every legal move (same as minimax(root=all))."""
+def exact(scorer, draft, pool=None):
+    """Additive fast path: blue win logit under best play after every legal move (same as minimax(root=all)).
+    pool: only these champions (still legal ones) are considered, e.g. a candidate set that's exact by dominance."""
     seq = draft.remaining()
     S, F = draft.team("S"), draft.team("F")
     avail = draft.available(len(scorer.names))
+    if pool is not None:
+        avail = np.intersect1d(avail, pool)
     m = len(avail)
     a = np.arange(m)
     tv = lambda fixed, *added: scorer.team_value(np.stack([np.full(added[0].size if added else 1, c) for c in fixed]
