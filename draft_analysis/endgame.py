@@ -300,8 +300,8 @@ def consistency(games):
         rows = np.where(((games.date >= lo) & (games.date < hi)).to_numpy())[0]
         for patch, r in pd.Series(rows).groupby(games.patch.to_numpy()[rows]):
             t, s = load_table(cut, patch, games)
-            chain = Scorer(t.assign(strength=t.chain), s, kappa=0)
-            full = Scorer(t, s, kappa=0)
+            chain = Scorer(t.assign(strength=t.chain), s, kappa=0, scale=(1, 1))
+            full = Scorer(t, s, kappa=0, scale=(1, 1))
             r = r.to_numpy()
             ids = {x: np.array([chain.ids(c) for c in games[[f"{x}_{ro}_champion" for ro in ROLES]].to_numpy()[r]]) for x in ("blue", "red")}
             z_chain = chain.score_roles(ids["blue"], ids["red"])

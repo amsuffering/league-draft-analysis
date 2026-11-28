@@ -12,6 +12,10 @@ Search calls this on millions of drafts, so everything is numpy gathers over an 
   ineligible champion-role pays PENALTY logits per slot, so it only happens when nothing else fits.
 - Search values are a lower confidence bound, strength - kappa x sd, so a champion-role seen in few games
   (posterior pulled to 0 but wide) doesn't win on noise. kappa = 0 gives the plain posterior means.
+- Strengths are recalibrated by sign before that (SCALE): in games after each monthly fit, positive table
+  strengths deliver only ~3/4 of their value and negative ones slightly more than theirs (next_patch.py; learned
+  on 2024-25: x1.13 below 0, x0.75 above; 2026 alone gives x1.16 / x0.55). scale=(1, 1) is the raw model, which
+  the consistency checks against Model.predict_draft use.
 
 The solver only uses score() (and the per-champion-role values for pruning), so later pairwise or SoloQ
 terms can replace this class without changes to the solver.
@@ -25,6 +29,7 @@ from draft_analysis.ingest import ROLES
 PERMS = np.array(list(itertools.permutations(range(5))))  # PERMS[p, r] = which of the 5 champions plays role r
 PENALTY = 10.0
 KAPPA, MIN_COVERAGE = 1.0, 5.0
+SCALE = (1.13, 0.75)  # (below 0, above 0) multipliers on table strength, learned on 2024-25 (next_patch.py --period tune)
 
 
 def norm(name):
@@ -32,7 +37,7 @@ def norm(name):
 
 
 class Scorer:
-    def __init__(self, table, side, kappa=KAPPA, min_coverage=MIN_COVERAGE):
+    def __init__(self, table, side, kappa=KAPPA, min_coverage=MIN_COVERAGE, scale=SCALE):
         t = table.pivot(index="champion", columns="role")
         self.names = list(t.index)
         self.ix = {norm(c): i for i, c in enumerate(self.names)}
@@ -40,7 +45,7 @@ class Scorer:
         self.strength, self.sd, self.coverage, self.games = get("strength"), get("sd"), get("coverage"), get("games")
         self.side = side
         self.kappa = kappa
-        self.value = self.strength - kappa * self.sd
+        self.value = np.where(self.strength > 0, scale[1], scale[0]) * self.strength - kappa * self.sd
         eligible = self.coverage >= min_coverage
         none = ~eligible.any(1)
         eligible[none] = self.games[none] == self.games[none].max(1, keepdims=True)  # main role; never played: all
