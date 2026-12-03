@@ -15,7 +15,7 @@ Predict the win probability of a League of Legends **pro draft** (picks/bans), t
 2. Done: ratings + side baseline. **The bar to beat is 2026 walk-forward log loss 0.5969** (accuracy 67.0%, Brier 0.2063; cross-league 0.5655) with joint ratings + lane stats (`joint_ratings.py`) + blue side + first pick. Player Elo K=48 got 0.6184.
 3. Done (2026-11-26): cross-league player ratings. Joint ratings with lane stats feed the draft model (user's decision). Lane stats carry a champion × role × year term so ratings don't absorb champion pools. League levels pass the sanity checks. Individual rankings are within role only, with ~±160-point uncertainty from splitting credit between teammates, which this data can't resolve (design_notes "Joint ratings").
 4. **In progress: the draft model.** v1 (2026-11-26, `draft_model.py`): champion × role × patch strength chains fit jointly with the ratings. **New bar: 2026 log loss 0.5914** (accuracy 67.6%, cross-league 0.5631), +0.0055 over ratings alone (bootstrap 95% [0.0036, 0.0074]). Presence (pick and ban rates, fearless-aware) tried: no gain, weights slightly negative. Lane and cross-role counter terms tried: no significant gain (pro data too thin per pair). Low-rank interactions (embedding synergy, same-team and cross-team low rank, `synergy.py --kind`) tried 2026-11-27: no gain on 2024–25, code kept for SoloQ. Champion table not yet sanity-checked; pick-order bias noted. Reworks (wiki list, chain cuts) built, prediction-neutral, off by default (`--jump 0` turns them on).
-5. **In progress (2026-11-26): SoloQ data.** Collector (`soloq.py`, Platinum+ in KR/EUW1/NA1, running detached for days), ingest, and per-tier-group SoloQ strength features with learned weights (`--soloq`) are built. Not yet evaluated: waiting for data. The API only reaches back ~2 years, and each player's list holds only their last ~1,000 games (design_notes "SoloQ data").
+5. **In progress (2026-11-26): SoloQ data.** Collector (`soloq.py`, Platinum+ in KR/EUW1/NA1) **runs on the cloud server since 2026-12-03** (see "SoloQ server"; never also run it locally: one API key), ingest, and per-tier-group SoloQ strength features with learned weights (`--soloq`) are built. Not yet evaluated: waiting for data. The API only reaches back ~2 years, and each player's list holds only their last ~1,000 games (design_notes "SoloQ data").
 6. Done (2026-11-26): scorer + endgame solver on v1.
    - Strength table per patch with Laplace sd and recency-weighted coverage. Batched scorer: 12M drafts/s with roles, 2.75M/s with best assignment. Search values strength − 1·sd. A role counts only with coverage ≥ 5. Table strength includes a learned off-role term (a pick in a role under 5% of the champion's pro picks: −0.054 logits).
    - Exact minimax for S4, F4+F5, S5: a general solver plus an additive fast path that agree to 1e-15.
@@ -57,6 +57,24 @@ Python 3.12 venv in `.venv/` (`pip install -r requirements.txt`). Run modules fr
 | `draft_analysis/analysis/top_causes.py` | which cause explains the top-end shortfall: positive/negative coefficients split by coverage, patches past the fit, lane counterpick (2024–25) | `.venv/bin/python -m draft_analysis.analysis.top_causes` (~1 min) |
 
 `data/` is gitignored and fully rebuildable from the raw CSVs plus these scripts. `games.parquet` columns: game info (league, season, date, patch, playoffs, game_in_series), teams + ids, `blue_win`, `first_pick_side`, `{blue,red}_ban1..5` and `{blue,red}_pick1..5` in each team's own draft order, and `{blue,red}_{top,jng,mid,bot,sup}_{champion,player,player_id}`.
+
+## SoloQ server (Hetzner, since 2026-12-03)
+
+- CPX22 (2 vCPU, 4 GB) + 100 GB volume, Ubuntu 26.04, IP 5.222.38.78. SSH alias `league-crawler` in `~/.ssh/config` (key `~/.ssh/league_crawler`, root, key-only login; fail2ban and automatic updates on). Firewall: inbound SSH only.
+- Repo copy at `/opt/league`, a plain folder (no git), owned by user `crawler`, its own `.venv` (Python 3.14, only requests/numpy/pandas/pyarrow) and `.env`. `/opt/league/data` → the 100 GB volume `/mnt/HC_Volume_107728252/data`.
+- `league-crawl.service`: the crawler. Restarts on crash and boot, stays stopped after a clean exit (e.g. API key rejected). Log: `data/raw/soloq/crawl.log`. `league-ingest.timer`: `soloq_ingest` daily at 06:00 UTC, log `data/processed/soloq_ingest.log`.
+- Commands (run from the project root):
+
+  | task | command |
+  |---|---|
+  | one-line health check (also runs once a day from `~/.bashrc` on the first interactive shell) | `./server_status.sh` |
+  | status | `ssh league-crawler 'systemctl status league-crawl --no-pager; tail -3 /opt/league/data/raw/soloq/crawl.log'` |
+  | stop / start | `ssh league-crawler systemctl stop league-crawl` (`start`), not `soloq stop` |
+  | push code changes | `git ls-files \| rsync -a --files-from=- ./ league-crawler:/opt/league/ && ssh league-crawler 'chown -R crawler:crawler /opt/league && systemctl restart league-crawl'` |
+  | pull the parquet | `rsync -a league-crawler:/opt/league/data/processed/soloq_games.parquet data/processed/` |
+  | ingest now | `ssh league-crawler systemctl start league-ingest` |
+
+- The raw match JSON stays on the server (Riot API terms: champion-level aggregates, no redistribution). There is no local copy: the local databases were deleted on 2026-12-03, and the server volume has no backup.
 
 ## Data gotchas (all verified, don't rediscover)
 
