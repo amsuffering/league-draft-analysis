@@ -24,6 +24,7 @@ levels aren't identified at all (every team fields one player per role), so play
 
 Usage:
     python -m draft_analysis.ratings.joint_ratings [--no-lanes]
+Run time: ~8 min (~3 min with --no-lanes), 8 processes.
 """
 import argparse
 import time
@@ -307,6 +308,7 @@ def _walk_chunk(cuts):
 def walk_forward_diffs(idx, lanes=None, coef=None, start=WARMUP_END, end=None, freq="D", procs=8, **kwargs):
     """For every game from `start` (to `end`) on, from a fit on all games of earlier days (or weeks, freq="W"):
     rating difference, draft difference (0 without champion terms) and the fitted side term."""
+    assert (np.diff(idx.date) >= np.timedelta64(0)).all(), "games must be sorted by date: fit(n) trains on the first n games"
     dates = pd.Series(idx.date)
     period = dates[(dates >= start) & (dates < (end or "2100"))].dt.to_period(freq)
     cuts = list(period.index[(period != period.shift()).to_numpy()]) + [period.index[-1] + 1]

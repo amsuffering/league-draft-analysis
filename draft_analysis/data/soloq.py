@@ -22,7 +22,7 @@ RIOT_API_KEY (environment or .env) and is only ever sent as a header. Logs carry
 the API application promised aggregate, champion-level use only and no redistribution of raw data.
 
 Usage:
-    nohup .venv/bin/python -m draft_analysis.data.soloq crawl >> data/raw/soloq/crawl.log 2>&1 &
+    python -m draft_analysis.data.soloq crawl     # server only (CRAWL_HOST), run by league-crawl.service
     .venv/bin/python -m draft_analysis.data.soloq status
     .venv/bin/python -m draft_analysis.data.soloq stop
 """
@@ -30,6 +30,7 @@ import argparse
 import os
 import random
 import signal
+import socket
 import sqlite3
 import threading
 import time
@@ -43,6 +44,8 @@ import requests
 from draft_analysis.paths import DATA_DIR
 
 SOLOQ_DIR = DATA_DIR / "raw" / "soloq"
+# The crawl runs only on the cloud server: one personal API key, so a second crawler would halve both rates.
+CRAWL_HOST = "league-crawler"
 PID_FILE = SOLOQ_DIR / "crawl.pid"
 REGION = {"KR": "asia", "JP1": "asia", "EUW1": "europe", "EUN1": "europe", "NA1": "americas"}
 APEX = ("challenger", "grandmaster", "master")  # full lists, refreshed daily
@@ -380,6 +383,8 @@ class Crawler:
 
 
 def crawl(platforms, start, cap, shares, half_life, floor, discovery):
+    if socket.gethostname() != CRAWL_HOST:
+        raise SystemExit(f"the crawl runs only on {CRAWL_HOST} (one API key); use ./server.sh there")
     if PID_FILE.exists():
         pid = int(PID_FILE.read_text())
         try:

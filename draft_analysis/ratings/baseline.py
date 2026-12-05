@@ -6,6 +6,7 @@ always computed from earlier games only.
 
 Usage:
     python -m draft_analysis.ratings.baseline
+Run time: ~2.5 min.
 """
 import numpy as np
 import pandas as pd

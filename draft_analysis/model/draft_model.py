@@ -12,6 +12,7 @@ Usage:
     python -m draft_analysis.model.draft_model test --sigma 0.2 --revert 40          # 2026, daily refits
     python -m draft_analysis.model.draft_model champions --sigma 0.2 --revert 40     # strongest/weakest per role now
 Walk-forward outputs are cached in data/walk_forward/ (a full daily run takes ~8+ minutes).
+Run time: ~1 min per tuning setting.
 """
 import argparse
 import itertools

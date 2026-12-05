@@ -14,6 +14,7 @@ League levels are fit from two kinds of evidence at once:
 
 Usage:
     python -m draft_analysis.ratings.levels [--engine elo|openskill]
+Run time: ~35 s.
 """
 import numpy as np
 import pandas as pd

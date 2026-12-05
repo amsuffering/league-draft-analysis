@@ -6,6 +6,7 @@ made them). Combined with which side had first pick, that is the full draft.
 
 Usage:
     python -m draft_analysis.data.ingest
+Run time: ~1 min.
 """
 import numpy as np
 import pandas as pd

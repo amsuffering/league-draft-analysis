@@ -12,6 +12,7 @@ inside every split, all on 2024-25 (tune period), so 2026 stays untouched:
 
 Usage:
     python -m draft_analysis.analysis.top_causes
+Run time: ~1 min.
 """
 import numpy as np
 import pandas as pd

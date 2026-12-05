@@ -5,3 +5,4 @@ scikit-learn==1.9.1
 openskill==6.2.0
 requests==2.34.2
 torch==2.15.0  # CPU build: pip install torch --index-url https://download.pytorch.org/whl/cpu
+pytest==9.2.0

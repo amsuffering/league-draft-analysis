@@ -12,6 +12,7 @@ Intervals: bootstrap by series (same teams, same day).
 
 Usage:
     python -m draft_analysis.analysis.next_patch [--period tune]   # 2026 (default) or 2024-25
+Run time: ~1 min.
 """
 import argparse
 

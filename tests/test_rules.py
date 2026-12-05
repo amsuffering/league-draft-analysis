@@ -1,0 +1,70 @@
+"""Checks for rules that used to live as prose in CLAUDE.md. A failing test here means a rule broke, so fix the
+code or data, not the test. The data checks skip when data/processed/games.parquet hasn't been built."""
+import numpy as np
+import pandas as pd
+import pytest
+
+from draft_analysis.data.ingest import ROLES
+from draft_analysis.engine.search import ORDER
+from draft_analysis.model.champions import PICK_POSITION
+from draft_analysis.paths import PROCESSED_DIR
+
+GAMES = PROCESSED_DIR / "games.parquet"
+
+
+def test_draft_order():
+    """Standard order relative to the first-pick team F and the other team S (not blue/red)."""
+    want = "FbSbFbSbFbSb FpSpSpFpFpSp SbFbSbFb SpFpFpSp".replace(" ", "")
+    assert "".join(t + k[0] for t, k in ORDER) == want
+    picks = [t for t, k in ORDER if k == "pick"]
+    for t in "FS":
+        assert PICK_POSITION[t] == tuple(i + 1 for i, x in enumerate(picks) if x == t)
+
+
+@pytest.fixture(scope="module")
+def games():
+    if not GAMES.exists():
+        pytest.skip("games.parquet not built")
+    return pd.read_parquet(GAMES)
+
+
+def test_sorted_by_date(games):
+    """Walk-forward fits train on the first n rows, so row order must be time order."""
+    assert games.date.is_monotonic_increasing
+
+
+def test_patch_is_string(games):
+    """'13.10' != '13.1': a float patch silently merges patches."""
+    assert games.patch.dropna().map(type).eq(str).all()
+    assert games.patch.dropna().str.fullmatch(r"\d+\.\d\d").all()
+
+
+def test_no_champion_both_banned_and_picked(games):
+    bans = games[[f"{s}_ban{i}" for s in ("blue", "red") for i in range(1, 6)]].to_numpy()
+    picks = games[[f"{s}_{r}_champion" for s in ("blue", "red") for r in ROLES]].to_numpy()
+    clash = (bans[:, :, None] == picks[:, None, :]) & pd.notna(bans)[:, :, None]
+    assert not clash.any()
+
+
+def test_five_distinct_picks_per_team(games):
+    """Champions per role are always present. Mirror picks across teams are real (Demacia Cup, MSC 2020)."""
+    for s in ("blue", "red"):
+        picks = games[[f"{s}_{r}_champion" for r in ROLES]]
+        assert picks.notna().all().all()
+        assert (picks.nunique(axis=1) == 5).all()
+
+
+def test_missing_players_stored_empty(games):
+    """Oracle's Elixir's 'MISSING' shares one fake id across many people."""
+    cols = [f"{s}_{r}_player" for s in ("blue", "red") for r in ROLES]
+    assert not games[cols].isin(["MISSING"]).any().any()
+
+
+def test_first_pick_side_values(games):
+    assert set(games.first_pick_side.dropna().unique()) <= {"Blue", "Red"}
+
+
+def test_blue_side_rate(games):
+    """Blue wins ~53% every year; far off means the label or sides got flipped somewhere."""
+    rate = games.groupby(games.date.dt.year).blue_win.mean()
+    assert rate.between(0.50, 0.57).all(), rate
