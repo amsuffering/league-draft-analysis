@@ -128,18 +128,29 @@ def build():
     for platform in REGION:
         if (SOLOQ_DIR / f"{platform}.sqlite").exists():
             ingest_platform(platform)
-    parts = [pd.read_parquet(f) for f in sorted(CACHE_DIR.glob("*.parquet"))]
+    # Memory: the server has 4 GB shared with the crawler, and 64-bit copies of every column OOM-killed the
+    # ingest at ~1.3M games. So each file is filtered and downcast as it's read (copied, or the untouched float
+    # column keeps the file's whole float block alive), and the table is sorted before the output is built.
+    parts, reasons = [], pd.Series(dtype=int)
+    small = {"grp": "int8", "elo_n": "int8", "blue_win": "int8", "duration_s": "int32"}
+    for f in sorted(CACHE_DIR.glob("*.parquet")):
+        p = pd.read_parquet(f).drop(columns="id")
+        if "dropped" in p:
+            reasons = reasons.add(p["dropped"].value_counts(), fill_value=0)
+            p = p[p["dropped"].isna()].drop(columns="dropped")
+        parts.append(p.astype({c: "int16" for c in p if c.endswith("_id") and c != "match_id"} | small).copy())
     if not parts:
         raise SystemExit("no SoloQ matches yet")
     raw = pd.concat(parts, ignore_index=True)
-    reasons = raw["dropped"].value_counts() if "dropped" in raw else pd.Series(dtype=int)
-    raw = raw[raw["dropped"].isna()] if "dropped" in raw else raw
+    del parts
+    reasons = reasons.astype(int)
+    raw = raw.sort_values("start_ms", ignore_index=True)
     id_cols = [c for c in raw if c.endswith(("_champion_id", "_ban1_id", "_ban2_id", "_ban3_id", "_ban4_id", "_ban5_id"))]
     names = champion_names(pd.unique(raw[id_cols].to_numpy().ravel()).astype(int))
     g = pd.DataFrame({"match_id": raw.match_id, "platform": raw.platform,
                       "date": pd.to_datetime(raw.start_ms, unit="ms", utc=True).dt.tz_localize(None)})
-    major_minor = raw.version.str.split(".", n=2).str[:2]
-    g["patch"] = major_minor.str[0] + "." + major_minor.str[1].str.zfill(2)
+    major_minor = {v: v.split(".")[:2] for v in raw.version.unique()}  # a few hundred versions, not a list per game
+    g["patch"] = raw.version.map({v: f"{a}.{b.zfill(2)}" for v, (a, b) in major_minor.items()})
     g["duration_s"] = raw.duration_s.astype(int)
     g["blue_win"] = raw.blue_win.astype(int)
     for c in ("grp", "elo_n"):
@@ -150,7 +161,7 @@ def build():
             g[f"{s}_ban{i}"] = raw[f"{s}_ban{i}_id"].astype(int).map(names)
         for r in ROLES:
             g[f"{s}_{r}_champion"] = raw[f"{s}_{r}_champion_id"].astype(int).map(names)
-    g = g.sort_values("date", ignore_index=True)
+    del raw
     g.to_parquet(PROCESSED_DIR / "soloq_games.parquet")
     print(f"\n{len(g)} games -> {PROCESSED_DIR / 'soloq_games.parquet'}; dropped overall: {reasons.to_dict()}")
     unknown = g.filter(like="_champion").isna().sum().sum()
