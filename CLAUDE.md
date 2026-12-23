@@ -11,9 +11,9 @@ Predict the win probability of a League of Legends **pro draft** (picks/bans), t
 
 ## Status
 
-- **Bar to beat: 2026 walk-forward log loss 0.5914** (draft model v1, `model/draft_model.py`; ratings alone 0.5969). The test window is closed: 2026-01-01 up to `baseline.TEST_END` (2026-10-31, 9,828 games). Report gains with the paired bootstrap.
+- **Bar to beat: 2026 walk-forward log loss 0.5914** (draft model v1, `model/draft_model.py`; ratings alone 0.5970). The test window is closed: 2026-01-01 up to `baseline.TEST_END` (2026-10-31, 9,832 games). Report gains with the paired bootstrap.
 - Built: data ingest, joint ratings, draft model v1, scorer + exact endgame solver, early-draft search, posterior draws, next-patch check, strength recalibration (`scorer.SCALE`, a stopgap: the top of the tier list delivers only ~half).
-- In progress: SoloQ priors (`--soloq`): the per-patch feature shows no signal at 1.2M games (2026-12-09, 2026 test unspent), but smoothing SoloQ over patches gives a suggestive weight (2026-12-22), so try that before waiting for more data. The champion tier list hasn't been checked with the user yet.
+- In progress: SoloQ priors (`--soloq`): the per-patch feature shows no signal at 1.2M games (2026-12-09, 2026 test unspent), but smoothing SoloQ over patches gives a suggestive weight (2026-12-22), so try that before waiting for more data. Lane counters and duos clearly predict later SoloQ games (2026-12-22); whether that carries over to pro games is untested. The champion tier list hasn't been checked with the user yet.
 - Later: patch-to-patch strength tracking, patch-note priors, series-level fearless planning.
 
 ## Layout

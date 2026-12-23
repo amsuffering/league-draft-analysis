@@ -38,6 +38,7 @@ Thresholds and defaults here are working choices, not findings. Most were set by
 | role eligibility: coverage ≥ 5 | added after the Lulu jungle bug | No support: the 1,277 real picks it would forbid did +0.157 [+0.032, +0.300] logits better than the table says. But pros chose those on purpose, so it doesn't show that the solver could safely invent such picks | keep as a guard | odd or missing roles show up in recommendations |
 | ≥ 0.0005 gain on 2024–25 before spending 2026 | judgment | Decide on one year, check on the other, 2,964 setting pairs: 83% of accepted gains hold up, 323 real ones missed. "Interval excludes 0": 86%, 486 missed. "Any gain": 72%, 154 missed | keep | gains being tested are typically smaller than this |
 | ~1,600 master+ SoloQ games per pick before the next try | noise estimate | No threshold: the smoothed weight grows gradually, +0.17/+0.34 at ~290 effective games, +0.24/+0.36 at ~575, +0.38/+0.46 at 1,161, +0.51 at 2,326 | **dropped** | – |
+| `champions.NEW_CHAMPION`: under 3 recency-weighted pro picks counts as a new champion | judgment | Untested. It's a cliff: in the 2026-12-22 ingest Janna sup and Heimerdinger slipped from ~3.3 to ~2.9 picks with no new games, and lost 0.042 logits (~1 point) at once | keep, untested | next time the off-role term is touched: compare with a gradual version |
 | a tier-2 player near the top 10 disqualifies a ranking | Arvind | The one ranking that passes (lane stats) predicts same-league games worst: 0.658 log loss vs 0.624 Elo and 0.613 joint ratings. Same-league games can't test the tier placement itself | keep for player rankings, not for choosing the model's ratings | a ranking is meant to be shown |
 
 Power is low: if any one tool setting were exactly right, the expected gain over the current one is only ~1–3e-4 log loss. So the directions for κ and coverage are the solid part, not the sizes.
@@ -49,7 +50,7 @@ Power is low: if any one tool setting were exactly right, the expected gain over
 - Store full detail at ingest even if v1 ignores it: full pick/ban order, side, patch, league, date, players, roles, game number in series, fearless flag. Re-scraping is the expensive part.
 - SoloQ limitations: player pick order isn't recorded (to verify), bans are simultaneous, roles are fixed before the draft. So SoloQ teaches composition value, not draft sequencing.
 - SoloQ collection is bottlenecked by the API rate limit, not compute. Possibly a ~$5/month server for 24/7 collection.
-- **Ingested so far:** Oracle's Elixir 2016–2026 → `data/processed/games.parquet`, one row per game (100,298 games). Draft order = each team's picks/bans in order + `first_pick_side`. ~92% of games have full pick order (most gaps are in 2016 and 2023); the rest still have champions per role.
+- **Ingested so far:** Oracle's Elixir 2016–2026 → `data/processed/games.parquet`, one row per game (100,421 games through 2026-11-21 since the 2026-12-22 ingest; 100,298 before). Draft order = each team's picks/bans in order + `first_pick_side`. ~92% of games have full pick order (most gaps are in 2016 and 2023); the rest still have champions per role.
 - Oracle's Elixir quirks:
   - `year` is the competition season (fall qualifiers count toward the next year) — stored as `season`. Use `date` for anything time-based.
   - Patch must be read as a string ("13.10" ≠ "13.01").
@@ -244,6 +245,20 @@ Power is low: if any one tool setting were exactly right, the expected gain over
 
     - **Placebo:** shuffling which champion gets which SoloQ history (60 times, master+) gives weights with sd 0.19 instead of 0.15, and 2 of 60 reach the real +0.51. So p ≈ 0.03–0.05, not the 3.5 sd the Laplace interval suggests. Laplace intervals on other learned weights are probably ~1.3× too narrow as well.
     - **Prediction barely moves:** 2024–25 log loss gain over v1 +0.0001 for master+ or all tiers pooled, −0.0001 for four separate columns. Fails the tuning rule, so 2026 wasn't spent.
+  - **2026-12-22 pairs within SoloQ (step 1 of retrying interactions): clear signal.** Question: do champion pairs predict later SoloQ games better than champion strength alone? Scratch experiment, SoloQ only, no pro games touched. The pass rule was fixed before the test: 95% interval above 0.
+    - Setup: 1.2M games, ridge logistic with one prior sd per block. Fit before 2026-10-13, settings chosen on 10-13 to 11-12, judged once on the last 120,536 games with weekly refits. Baseline = champion-role strength + its deviations per quarter, patch and tier group (sd 0.15 / 0.03 / 0.02 / 0.02; smaller and larger values were no better), so pairs can't win by tracking recent strength.
+    - Test log loss: side only 0.69319, baseline 0.68888 (champion strength gains 43e-4). On top of that:
+
+      | added | prior sd | gain (×1e-4) | master+ only | sd of the term (win% points) |
+      |---|---|---|---|---|
+      | lane counters (5 per game) | 0.08 | +12.7 [+9.5, +16.0] | +14.4 [+9.6, +19.2] | 3.0 |
+      | bot + support | 0.05 | +3.6 [+2.3, +4.8] | +2.6 [+0.8, +4.4] | 1.3 |
+      | both | | +16.4 [+12.9, +19.8] | +17.0 [+11.9, +22.1] | 3.2 |
+      | both + all other enemy (0.05) and team (0.02) pairs | | +25.4 [+20.6, +30.2] | +27.5 [+20.4, +34.6] | 4.5 |
+
+    - Check: with results simulated from the baseline (no pair effects) the same model loses 6.9e-4, so the gain isn't an artifact of the method.
+    - Largest: Sylas over Malphite top, Kayle over Garen top, Galio over Akali mid, Rell over Nautilus sup; Lucian/Tristana/Zeri + Yuumi, Samira + Nautilus, Kalista + Renata Glasc up, Ezreal + Yuumi and Ashe + Nautilus down. Arvind: the duos look accurate (lane counters not commented on).
+    - Not shown: that any of it carries over to pro games, where the same pairs learned from pro data gave nothing. Part of it may be who plays the pick (mains, duos) rather than the matchup.
 - **Champion strength across sources:** shared strength + learned per-source offset (e.g. a pro offset). Pro offsets are expected to be fairly stable across patches (Azir/Kalista-type champions).
 - **Presence (pick + ban rate)** is a strength signal, especially in pro. The strongest champions get banned, so their win rate when picked is a biased sample.
 - **Side (blue/red)** term, varying by patch.
@@ -416,7 +431,9 @@ Power is low: if any one tool setting were exactly right, the expected gain over
 ## Evaluation
 
 - Always split by time: train on patches ≤ N, test on patch N+1. Never random splits (they leak across patches).
-- **The 2026 test window is closed (2026-12-22): 2026-01-01 up to `baseline.TEST_END` = 2026-10-31.** It was open-ended, so newly ingested games would have changed what 0.5914 refers to. The date keeps exactly the 9,828 games behind every number in these notes (4 late Worlds games from Oct 30 join at the next ingest). Games from 2026-10-31 on are the next, untouched test set.
+- **The 2026 test window is closed (2026-12-22): 2026-01-01 up to `baseline.TEST_END` = 2026-10-31.** It was open-ended, so newly ingested games would have changed what 0.5914 refers to. The date keeps the 9,828 games behind every number in these notes up to then. Games from 2026-10-31 on are the next, untouched test set.
+  - **2026-12-22 ingest:** +123 games (37 Worlds, 35 LAS, 18 LCP, 18 HLL, 15 AL), 4 of them inside the window, so it's now 9,832. A full daily refit gives the same bar: 0.5914, ratings alone 0.5970, gain +0.0055 [+0.0037, +0.0074] by series. The raw file also corrected ~20 old player entries and one top/bot swap. The old table is kept as `data/processed/games_6674a55674.parquet`, since the old caches only fit it.
+  - Champion strengths barely moved (mean change 0.004 logits, correlation 0.99).
 - Metrics: accuracy, log loss, Brier score, calibration plots.
 - Success ladder:
   1. Ratings + side baseline, well calibrated.
