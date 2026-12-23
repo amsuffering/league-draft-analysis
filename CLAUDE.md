@@ -41,6 +41,7 @@ The crawler runs only on the Hetzner box `league-crawler` (SSH alias; `soloq.cra
 - Report log loss (primary), accuracy, Brier score and calibration, plus the subset of games between teams from different leagues.
 - Anything fit on all data leaks into predictions: fine for rankings, not for evaluation unless refit walk-forward.
 - Expect small effects. Most drafts land near 50/50, and the value is in ranking picks.
+- **Thresholds and defaults are provisional** (κ, coverage ≥ 5, `SCALE`, the 0.0005 bar). Most were set by judgment, and a rule that fit early on may not fit now. When one gets in the way, test it on 2024–25 against having no rule instead of taking it as given, and log new or changed ones with their reason in `design_notes.md` "Rules and defaults". Don't loosen a rule just to let a result through. The core decisions and the time split aren't covered by this.
 
 ## Working with this user
 

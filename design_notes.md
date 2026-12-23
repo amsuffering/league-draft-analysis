@@ -22,6 +22,26 @@ _Last updated: 2026-12-22. Living document from the initial brainstorm. Original
 5. **Flex picks:** handled naturally by the tree. At a completed draft, each team takes its best role assignment.
 6. **Reworks** get a new champion identity (e.g. `Skarner_v2`).
 
+## Rules and defaults (reviewed 2026-12-22)
+
+Thresholds and defaults here are working choices, not findings. Most were set by judgment early on, without a test, and a rule that suited the project then may not suit it now. When one blocks something, or the data or model has changed a lot, test it instead of assuming it:
+
+- Compare it with other values and with no rule at all, on 2024–25 only, with the standard fixed before looking.
+- If the evidence for it isn't clear, the simpler option wins, unless it guards against something the test can't see (say what).
+- Don't loosen a rule just to let a result through. The core decisions above, the time split and the 2026 test window aren't thresholds, so this doesn't cover them.
+- A new threshold gets a row here: where the number comes from and when to look at it again.
+
+| rule | origin | test on 2024–25 | now | look again when |
+|---|---|---|---|---|
+| κ = 1 (mark uncertain picks down) | added with the solver, untested | **Contradicted.** Uncertain picks do better than the table says: effect of sd +1.33 [+0.44, +2.21] where κ = 1 needs about −1. On 2025, κ = 0 beats κ = 1 by 4–5e-4 log loss under every scale tried | **κ = 0**, sd shown next to each pick | not negative either: pros probably pick rare champions when they've prepared them |
+| `SCALE` ×1.13 / ×0.75 by sign | fitted on 2024–25 | Borderline: above − below = −0.39 [−0.82, +0.05]. One overall scale is 0.93 [0.80, 1.09]. But 2026, not used to fit it, shows the same shortfall above 0: 0.55 [0.16, 0.95] | keep (stopgap) | the prior or the model changes, or the next test window is opened |
+| role eligibility: coverage ≥ 5 | added after the Lulu jungle bug | No support: the 1,277 real picks it would forbid did +0.157 [+0.032, +0.300] logits better than the table says. But pros chose those on purpose, so it doesn't show that the solver could safely invent such picks | keep as a guard | odd or missing roles show up in recommendations |
+| ≥ 0.0005 gain on 2024–25 before spending 2026 | judgment | Decide on one year, check on the other, 2,964 setting pairs: 83% of accepted gains hold up, 323 real ones missed. "Interval excludes 0": 86%, 486 missed. "Any gain": 72%, 154 missed | keep | gains being tested are typically smaller than this |
+| ~1,600 master+ SoloQ games per pick before the next try | noise estimate | No threshold: the smoothed weight grows gradually, +0.17/+0.34 at ~290 effective games, +0.24/+0.36 at ~575, +0.38/+0.46 at 1,161, +0.51 at 2,326 | **dropped** | – |
+| a tier-2 player near the top 10 disqualifies a ranking | Arvind | The one ranking that passes (lane stats) predicts same-league games worst: 0.658 log loss vs 0.624 Elo and 0.613 joint ratings. Same-league games can't test the tier placement itself | keep for player rankings, not for choosing the model's ratings | a ranking is meant to be shown |
+
+Power is low: if any one tool setting were exactly right, the expected gain over the current one is only ~1–3e-4 log loss. So the directions for κ and coverage are the solid part, not the sizes.
+
 ## Data
 
 - Candidate sources: Oracle's Elixir (pro CSVs), Leaguepedia (Cargo query API, includes draft order), gol.gg; Riot API (match-v5) for SoloQ.
@@ -210,7 +230,7 @@ _Last updated: 2026-12-22. Living document from the initial brainstorm. Original
       At 376k games (2026-12-04) the master+ median was 111 / 127 (2025 / 2026). Coverage scaled ×3.1 for ×3.2 games, as predicted; master+ ended a bit under the ~400 forecast. Win-rate noise at the master+ median ≈ 2/√n ≈ 0.10 logits, about the size of real champion differences.
     - Tuning, 2024–25, weekly refits, `--sigma 0.12 --revert 40` (~80 s per setting): `--soloq 0` (v1) **0.6029**; 30 → 0.6037; 100 → 0.6034; 300 → 0.6033. Every setting is worse than v1, more so with less shrinkage (consistent with the feature adding mostly noise). Draft-only log loss moves the same way (0.6865 → 0.6870–0.6877). **Tuning rule failed, so the 2026 test was skipped and the test set stays unspent.** The per-role champion sanity check was skipped with it.
     - Weights at `--soloq 300`, fit on games before 2026 (posterior sd from the Laplace approximation): master+ +0.054 ± 0.092, diamond −0.036 ± 0.097, emerald −0.004 ± 0.101, platinum +0.085 ± 0.119. **All within 1 sd of 0.** Sum of the four +0.099 ± 0.194, also indistinguishable from 0. The sd of the sum is about what independent weights would give, so the tier columns aren't trading off against each other much, and pooling tiers (not done, a structural change for Arvind to decide) wouldn't obviously help.
-    - Next run planned at ~1,600 master+ games per median pro pick (noise ~0.05), about 4.5× the current coverage. (Superseded by the entry below: smooth over patches first.)
+    - Next run planned at ~1,600 master+ games per median pro pick (noise ~0.05), about 4.5× the current coverage. (Dropped 2026-12-22: there is no such threshold, see "Rules and defaults". Smooth over patches first, as in the entry below.)
   - **2026-12-22 audit: the per-patch feature hides most of what signal there is. Suggestive, not established.** Scratch experiment, not in the code; 2024–25 only, 2026 still unspent. Same 1.2M games, but each champion-role's SoloQ wins and games are summed over earlier patches too, halving in weight every 4 patches (300 pseudo-games, still as-of the day before).
     - Learned weight, fit on games before 2026 (± Laplace sd):
 
@@ -250,7 +270,10 @@ _Last updated: 2026-12-22. Living document from the initial brainstorm. Original
   - Coverage = training games in that role, each weighted φ^(2·patches away), i.e. the share of their information that reaches the target patch (half-life ~14 patches).
 - **Scorer:**
   - With roles: 12M drafts/s. Without roles: 2.75M/s, best assignment of each team by a dynamic program over filled-role sets (5× faster than the 120 permutations).
-  - Search values are a lower confidence bound, strength − κ·sd, with **κ = 1 by default**. κ barely changes the top of each role; it mostly drops thin-data picks (Nasus jng, Swain mid, Yasuo mid at ~30–60 coverage).
+  - Search values are strength − κ·sd, with **κ = 0 by default since 2026-12-22** (was 1, a lower confidence bound; see "Rules and defaults"). `--kappa 1` gives the old behavior.
+    - The first few of each role barely change. Below them thin-data picks climb: Riven top 18th → 9th (coverage 18), Rengar jng 11th → 5th (16), Swain mid 11th → 5th (48). Arvind looked over the biggest climbers and found them fine (2026-12-22).
+    - The top endgame move changes in 35% of 1,500 real decisions since 2026-08. More: Aurelion Sol 0.9 → 6.2%, Alistar 5.1 → 10.6%. Less: Ornn 13.7 → 7.3%, Bard 4.7 → 1.0%.
+    - Recommendations still rest on data: in 1,200 of those decisions the lowest coverage in the role filled is 50, and 6.8% are under 100 (0.9% at κ = 1), nearly all Aurelion Sol mid (~70) and Akali top (~54).
   - **Role eligibility = coverage ≥ 5.** With "played at all", Lulu's one-off jungle game sat at the prior (0), which beat her weak support (−0.09). The solver put Lulu in the jungle and recommended Rell to her team. A champion with no role over the bar keeps its most-played role. Never-played champions may take any role. An ineligible slot costs 10 logits.
 - **Solver:**
   - `minimax()`: general, for any scorer. All legal moves at the root. Deeper, the top 4 champions per (team, role it can still fill). That's exact for additive values (a champion outside the top 4 for a role always has a better one left, which is better for the picker and denies more), and a heuristic once pairwise terms exist. ~0.6 s for S4.
@@ -268,6 +291,7 @@ _Last updated: 2026-12-22. Living document from the initial brainstorm. Original
     | S5 | 4.0% [3.1] | 17.9% [14.0] | 25 [38] | 4.1 [4.2] |
 
     Pros agree with κ = 1 more than with κ = 0: they lean on well-known champions.
+  - Rerun 2026-12-22 with today's defaults (κ = 0, `SCALE`): S4/F4/F5/S5 top 5 10.3/10.9/15.1/16.1%, median rank 48/49/33/29, mean regret 3.4/3.0/3.9/3.6 points. Consistency 3e-16, minimax vs exact 2e-15. Regret vs outcome slope 0.48 [0.05, 0.93], or 0.67 [0.21, 1.10] with rating diff, and `posterior ppc` still predicts that (0.42 and 0.67).
   - **Regret vs outcomes: real but ~7–10× weaker than the model claims.** _(Retracted 2026-11-27: the model itself predicts this slope; see "Posterior draws".)_
     - Logistic slope of the result on the regret difference: 0.43 logits per unit of win probability [0.00, 0.86], or 0.59 [0.13, 1.03] controlling for rating difference (bootstrap by series). Taken at face value, the model's own values would give ~4.
     - In the 5,994 games where one team's regret was 2+ points larger, that team won 47.1%, against the ~8 points per team-game the model claims.
@@ -305,6 +329,7 @@ _Last updated: 2026-12-22. Living document from the initial brainstorm. Original
   | phase-1 picks | 3.8% | 10% | 21 | 3.95 |
   | phase-2 bans | 7.0% | 86% | 4 | 0.43 |
 
+  - Rerun 2026-12-22 with today's defaults (κ = 0, `SCALE`): top 5 24/7/86%, median rank 8/21/4, mean regret 0.47/3.24/0.29 points. Calibration on 20 states: depth 2 gives up 0.01 points vs the exact best (depth 1 0.12, depth 3 0.06).
   - Bans matter little under the model: most legal bans are near-equivalent, especially in phase 2.
   - Picks cost ~4 points each by the model's count, in phase 1 as in the endgame: the same tier-list disagreement (Qiyana, Ashe, Ornn, Rell recommended over and over).
 - Example (`search example`, TES vs BLG, Worlds 2026-10-30): the solver wants Qiyana, Ashe or Ornn at nearly every pick. It rates TES's Syndra, Lulu, Renekton and Pantheon and BLG's Renata, Ambessa and Kalista at 4–8 points each. TES won.
@@ -370,7 +395,7 @@ _Last updated: 2026-12-22. Living document from the initial brainstorm. Original
   - 2026 log loss, offset + draft: raw table 0.59797, scaled 0.59775 (2026's own best fit: 0.59769). The gain of +0.0002 [−0.00005, +0.0005] by series (5% of resamples ≤ 0) is prediction-neutral. The point is honest tool values, not prediction.
   - Tool effect on 300 sampled 2026 endgame decisions (κ = 1): the top move changes in 10%, always to one of the raw top 5. The gap between the best and fifth move shrinks from 1.3 to 1.1 points.
   - It stays additive, so the solvers' exactness arguments still hold. The consistency check and the posterior predictive check use `scale=(1, 1)`, since they compare against the raw model.
-  - Not done: rerunning `endgame validate` / `search validate` with the scale (the numbers in those sections are raw). The asymmetric prior as a structural alternative is also untried. Positive strengths shrinking makes κ·sd relatively heavier.
+  - The first tables in the solver sections are raw (no scale, κ = 1); the 2026-12-22 reruns there use the scale. The asymmetric prior as a structural alternative is untried.
 
 ## Causes of the top-end shortfall (2026-11-27, `top_causes.py`)
 

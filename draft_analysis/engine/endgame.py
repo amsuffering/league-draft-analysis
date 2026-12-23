@@ -313,7 +313,7 @@ def consistency(games):
     return worst, off.mean(), off.max()
 
 
-def validate(kappas=(KAPPA, 0.0)):
+def validate(kappas=(KAPPA,)):
     games = pd.read_parquet(PROCESSED_DIR / "games.parquet")
     missing = [c for c in MONTHS if not fit_path(c).exists() or "offrole_w" not in np.load(fit_path(c))]
     if missing:
@@ -456,9 +456,7 @@ def main():
             print(f"{s}: {desc}")
     if seq == []:
         z = sc.score(np.array([picks["blue"]]), np.array([picks["red"]]))[0]
-        z0 = Scorer(t, side, kappa=0).score(np.array([picks["blue"]]), np.array([picks["red"]]))[0]
-        print(f"Completed draft: blue wins {100 * sigmoid(z0):.1f}% (side + draft, equal teams; "
-              f"{100 * sigmoid(z):.1f}% with the kappa={args.kappa} lower bound)")
+        print(f"Completed draft: blue wins {100 * sigmoid(z):.1f}% (side + draft, equal teams, kappa {args.kappa})")
         return
     if seq is None or (len(bans) < 10 and not args.bans_done):
         print(f"Before the endgame ({len(picks['blue'])} + {len(picks['red'])} picks, {len(bans)} bans): "
@@ -468,7 +466,7 @@ def main():
     print(f"\n{on_clock} to pick ({ENDGAME[4 - len(seq)]}{len(picks[on_clock]) + 1}), "
           f"patch {args.patch or 'latest'}, kappa {args.kappa}. win% = {on_clock}'s win probability under best play by both "
           "teams (side + draft, equal teams, champion values strength - kappa x sd); coverage = recency-weighted pro games "
-          "of that champion-role; then = best continuation.")
+          "of that champion-role; sd = uncertainty of its strength (0.04 is ~1 win% point); then = best continuation.")
     print(table.round(3).to_string())
 
 

@@ -10,8 +10,9 @@ Search calls this on millions of drafts, so everything is numpy gathers over an 
   the jungle and recommended supports to her team. A champion with no role that clears the bar keeps its most
   played role; one never played in pro may take any role (at the prior). An assignment that needs an
   ineligible champion-role pays PENALTY logits per slot, so it only happens when nothing else fits.
-- Search values are a lower confidence bound, strength - kappa x sd, so a champion-role seen in few games
-  (posterior pulled to 0 but wide) doesn't win on noise. kappa = 0 gives the plain posterior means.
+- Search values are the plain posterior means (kappa = 0). kappa > 0 makes them strength - kappa x sd, which marks
+  uncertain champion-roles down. That was the default (1) until real 2024-25 picks showed the opposite: uncertain
+  ones did better than the table says (design_notes.md, "Rules and defaults"). The CLIs print the sd instead.
 - Strengths are recalibrated by sign before that (SCALE): in games after each monthly fit, positive table
   strengths deliver only ~3/4 of their value and negative ones slightly more than theirs (next_patch.py; learned
   on 2024-25: x1.13 below 0, x0.75 above; 2026 alone gives x1.16 / x0.55). scale=(1, 1) is the raw model, which
@@ -28,7 +29,7 @@ from draft_analysis.data.ingest import ROLES
 
 PERMS = np.array(list(itertools.permutations(range(5))))  # PERMS[p, r] = which of the 5 champions plays role r
 PENALTY = 10.0
-KAPPA, MIN_COVERAGE = 1.0, 5.0
+KAPPA, MIN_COVERAGE = 0.0, 5.0
 SCALE = (1.13, 0.75)  # (below 0, above 0) multipliers on table strength, learned on 2024-25 (next_patch.py --period tune)
 
 
