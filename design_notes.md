@@ -299,6 +299,28 @@ Power is low: if any one tool setting were exactly right, the expected gain over
       | **v1 + SoloQ pairs** | **0.679** | **0.5903** | **0.2033** | 0.5625 |
 
       Gain over v1 by series: **+0.0012 [+0.0005, +0.0019]**. Cross-league (1,055 games): +0.0013 [−0.0008, +0.0035], so the large 2025 cross-league gain didn't repeat at that size. The draft now adds 0.0067 over ratings alone, against 0.0055 for v1.
+  - **2026-12-22 champion embeddings on SoloQ: clearly better there, not shown to help pro games. Not adopted.** Each champion-role gets a short vector (size 6–8); a pair is worth z_a' M z_b, with one small matrix M per role pair, so similar champions share evidence. Scratch experiment (scripts and settings kept in `data/embeddings_experiment/`, gitignored; needs a GPU PyTorch), no 2026 pro games used.
+    - Fitting: plain MAP either memorizes or depends heavily on its settings. What works: an sd per vector entry (variational fit) with the shrinkage phased in, 3 runs averaged, then champion strengths and small separate pair corrections refit on top. Results then barely depend on size 6 or 8.
+    - Settings chosen on SoloQ Oct–Dec 2025, tested once on 2026 SoloQ (six months, 878,944 games, fit on everything before each month). Gain over champion strength alone (×1e-4):
+
+      | terms | gain |
+      |---|---|
+      | lane + duo, separate (in the model now) | +20.7 [+19.3, +22.1] |
+      | lane + duo, embeddings + separate | +22.9 [+21.4, +24.3] |
+      | all pairs, separate | +33.2 [+31.4, +35.0] |
+      | **all pairs, embeddings + separate** | **+48.2 [+46.1, +50.2]** |
+
+      Embeddings vs separate, all pairs: +15.0 [+13.7, +16.3], similar in every month and tier. With results simulated without pair effects they gain nothing (−5.5).
+    - **Pro games (Feb–Dec 2025, 9,524 games; tables from SoloQ before each month, weight from earlier pro months; champion averages removed from the pair values).** To replace the current terms they had to beat them by ≥ 5e-4 with the interval by series above 0. They don't:
+
+      | feature on top of v1 | weight | gain over v1 (×1e-4) | gain over lane + duo |
+      |---|---|---|---|
+      | lane + duo, separate (current) | 0.98 ± 0.21 | +9.9 [+2.5, +17.4] | – |
+      | all pairs, embeddings + separate | 0.71 ± 0.14 | +9.5 [+2.0, +16.7] | −0.4 [−7.6, +6.8] |
+      | all pairs, separate | 0.84 ± 0.17 | +8.8 [+1.0, +16.7] | −1.1 [−6.7, +4.7] |
+
+    - Reading: the other pairs aren't worthless in pro (own weight 0.59 ± 0.19 next to lane + duo), but they carry over less, and what they add is too small to see in ~9,500 games. The interval still allows a gain of up to ~7e-4. The second half of 2025, with more SoloQ behind it, reads +4.4 [−9.3, +18.3].
+    - So lane counters + bot-sup duos stay the only pair terms, and the early-draft search only has to handle those. Look again when the next pro test window is opened, since there will be more pro games and three times the SoloQ data of 2025.
 - **Champion strength across sources:** shared strength + learned per-source offset (e.g. a pro offset). Pro offsets are expected to be fairly stable across patches (Azir/Kalista-type champions).
 - **Presence (pick + ban rate)** is a strength signal, especially in pro. The strongest champions get banned, so their win rate when picked is a biased sample.
 - **Side (blue/red)** term, varying by patch.
