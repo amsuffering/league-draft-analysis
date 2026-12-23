@@ -271,7 +271,23 @@ Power is low: if any one tool setting were exactly right, the expected gain over
     - Placebo (champions trade places with similarly popular ones in their role, 300 times): mean 0.00, sd 0.16, none as high as 0.77. It isn't leftover champion strength either: with SoloQ strength as a second feature the pairs keep +0.74 [+0.47, +0.99] (strength: +0.45 [+0.22, +0.69]).
     - **Fully as-of check** (Feb–Dec 2025, 9,524 games: pairs from SoloQ before each month, weight from earlier pro months): lane + bot-sup +5.8 [+0.7, +11.0], all pairs +5.6 [−1.3, +12.4], lane + bot-sup + SoloQ strength +6.6 [+0.6, +12.7]. It grows with SoloQ volume (67k games in Feb, 453k in Dec): July–December alone gives +11.4 and +15.2.
     - Why pro data alone found nothing: a median of 4 pro games per pair, against 600–2,800 SoloQ games behind a typical lane matchup.
-    - Caveats: the bot-sup part alone isn't established out of year, and the pair settings were tuned on late-2026 SoloQ. Not in the code yet. Lane counters make the two teams' values depend on each other, so the solver's exactness arguments (additive values) stop holding once this is in the scorer.
+    - Caveats: the bot-sup part alone isn't established out of year, and the pair settings were tuned on late-2026 SoloQ (fixed in the next entry). Lane counters make the two teams' values depend on each other, so the solver's exactness arguments (additive values) stop holding once this is in the scorer.
+  - **2026-12-22 in the draft model: `draft_model --pairs 1` (`model/soloq_pairs.py`). Passes tuning, 2026 not spent yet.** SoloQ data pulled again from the server: 2,949,442 games, 2024-12-07 to 2026-12-12, ~300k per quarter in 2025. The 1.2M games of the entries above are in it unchanged (kept as `soloq_games_1199104.parquet`).
+    - One learned weight on lane counters + bot-sup duos. Each pro game uses the pair table fit on SoloQ games before its month (`data/soloq_pairs/`).
+    - Pair settings chosen again on SoloQ Oct–Dec 2025 only (fit on games before), so nothing from 2026 went into them: lane 0.08 and duo 0.05 win again. The champion strength sds moved a little (0.08, quarter 0.015, patch 0.03, tier 0.03); the loss is flat there.
+    - Judged on 2025, fixed before running, because without SoloQ data the feature is 0 in 2024 (both years together: 0.6029 → 0.6025):
+
+      | pro games | gain over v1 (×1e-4, by series) |
+      |---|---|
+      | **2025, one weight (10,042 games)** | **+6.6 [+0.2, +13.2]** |
+      | 2025, separate lane and duo weights | +5.7 [−0.3, +11.9] |
+      | 2025 Jan–Jun / Jul–Dec | +4.9 [−1.1, +11.2] / +9.3 [−4.9, +23.4] |
+      | 2025 cross-league (1,095 games) | +34.1 [+14.8, +52.6] |
+
+    - **Pair values aren't matched to the patch (Arvind asked; tested on SoloQ Oct–Dec 2025, weekly refits, no pro games).** Gain over no pairs (×1e-4): one value over all earlier patches +16.1 [+14.0, +18.2]; same quarter only +3.4 [+2.0, +4.7]; same patch only +0.3 [−0.4, +1.0]. Letting each pair also shift per patch or quarter doesn't help either (−0.05 to −1.2 against the single value). One patch has too few games per pair, and matchups are stable on average. Champion strength does follow the patch, in both models. Not ruled out: single champions whose matchups change after a big update.
+    - Learned weight before 2026: 0.86 ± 0.23 (separate: lane 0.79 ± 0.25, duo 0.95 ± 0.56). One weight stays.
+    - Not independent of the previous entry: the same 2025 pro games. The 2026 test is the real check. Keep it only if the 2026 interval by series excludes 0.
+    - `draft_model test --bar` ignored the bar model's draft part, so it compared against that model's ratings only. Fixed before the 2026 run (v1 vs v1 now gives exactly 0).
 - **Champion strength across sources:** shared strength + learned per-source offset (e.g. a pro offset). Pro offsets are expected to be fairly stable across patches (Azir/Kalista-type champions).
 - **Presence (pick + ban rate)** is a strength signal, especially in pro. The strongest champions get banned, so their win rate when picked is a biased sample.
 - **Side (blue/red)** term, varying by patch.
