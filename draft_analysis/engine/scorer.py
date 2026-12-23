@@ -7,9 +7,11 @@ Search calls this on millions of drafts, so everything is numpy gathers over an 
 - Without roles: each team takes its best assignment over the 120 role permutations (flex picks). Only
   champion-roles with at least min_coverage recency-weighted pro games count. "Played at all" was too loose:
   Lulu's one-off jungle game sits at the prior (0), which beats her known-weak support, so search put Lulu in
-  the jungle and recommended supports to her team. A champion with no role that clears the bar keeps its most
-  played role; one never played in pro may take any role (at the prior). An assignment that needs an
-  ineligible champion-role pays PENALTY logits per slot, so it only happens when nothing else fits.
+  the jungle and recommended supports to her team. The role must also be MIN_SHARE of the champion's (weighted) pro
+  games: with coverage alone, weak champions escaped to roles they're rarely seen in (Ambessa mid), and 22% of
+  real teams got other roles than they played (7-10% with the share). A champion with no role that clears the bar
+  keeps its most played role; one never played in pro may take any role (at the prior). An assignment that needs
+  an ineligible champion-role pays PENALTY logits per slot, so it only happens when nothing else fits.
 - Search values are the plain posterior means (kappa = 0). kappa > 0 makes them strength - kappa x sd, which marks
   uncertain champion-roles down. That was the default (1) until real 2024-25 picks showed the opposite: uncertain
   ones did better than the table says (design_notes.md, "Rules and defaults"). The CLIs print the sd instead.
@@ -17,9 +19,9 @@ Search calls this on millions of drafts, so everything is numpy gathers over an 
   strengths deliver only ~3/4 of their value and negative ones slightly more than theirs (next_patch.py; learned
   on 2024-25: x1.13 below 0, x0.75 above; 2026 alone gives x1.16 / x0.55). scale=(1, 1) is the raw model, which
   the consistency checks against Model.predict_draft use.
-
-The solver only uses score() (and the per-champion-role values for pruning), so later pairwise or SoloQ
-terms can replace this class without changes to the solver.
+- pairs (strength_table.load_pairs): lane counters and bot-sup duos learned from SoloQ, already times the weight pro
+  games gave them. score_roles() adds them. Without roles, the two teams' assignments then depend on each other, so
+  team_value() and score() refuse, and endgame.solve() / final_roles() settle both teams' roles together.
 """
 import itertools
 
@@ -29,8 +31,14 @@ from draft_analysis.data.ingest import ROLES
 
 PERMS = np.array(list(itertools.permutations(range(5))))  # PERMS[p, r] = which of the 5 champions plays role r
 PENALTY = 10.0
-KAPPA, MIN_COVERAGE = 0.0, 5.0
+KAPPA, MIN_COVERAGE, MIN_SHARE = 0.0, 5.0, 0.05
+LOW_DATA = 100.0  # display only: below this coverage a win rate is uncertain by 5+ points, so the CLIs say "low: maybe"
 SCALE = (1.13, 0.75)  # (below 0, above 0) multipliers on table strength, learned on 2024-25 (next_patch.py --period tune)
+
+
+def data_label(coverage):
+    """The sd barely separates rare champion-roles from common ones (0.12 vs 0.08), so say it in words."""
+    return "low: maybe" if coverage < LOW_DATA else ""
 
 
 def norm(name):
@@ -38,7 +46,7 @@ def norm(name):
 
 
 class Scorer:
-    def __init__(self, table, side, kappa=KAPPA, min_coverage=MIN_COVERAGE, scale=SCALE):
+    def __init__(self, table, side, pairs=None, kappa=KAPPA, min_coverage=MIN_COVERAGE, scale=SCALE):
         t = table.pivot(index="champion", columns="role")
         self.names = list(t.index)
         self.ix = {norm(c): i for i, c in enumerate(self.names)}
@@ -47,11 +55,23 @@ class Scorer:
         self.side = side
         self.kappa = kappa
         self.value = np.where(self.strength > 0, scale[1], scale[0]) * self.strength - kappa * self.sd
-        eligible = self.coverage >= min_coverage
+        share = self.coverage / np.maximum(self.coverage.sum(1, keepdims=True), 1e-9)
+        eligible = (self.coverage >= min_coverage) & (share >= MIN_SHARE)
         none = ~eligible.any(1)
         eligible[none] = self.games[none] == self.games[none].max(1, keepdims=True)  # main role; never played: all
         self.eligible = eligible
         self.search_value = np.where(eligible, self.value, self.value - PENALTY)  # what search maximizes per slot
+        self.lane = self.duo = None
+        if pairs is not None:
+            n = len(self.names)
+            self.lane, self.duo = np.zeros((5, n, n)), np.zeros((n, n))  # lane[role, a, b]: a's edge over b
+            for kind, p in pairs[pairs.a.isin(self.names) & pairs.b.isin(self.names)].groupby("kind"):
+                a, b, v = self.ids(p.a), self.ids(p.b), p.value.to_numpy()
+                if kind == "duo":
+                    self.duo[a, b] = v
+                else:
+                    self.lane[ROLES.index(kind), a, b], self.lane[ROLES.index(kind), b, a] = v, -v
+            self.lane32 = self.lane.astype(np.float32)  # for the endgame solver's big matrices
 
     def ids(self, names):
         return [self.ix[norm(n)] for n in names]
@@ -59,13 +79,18 @@ class Scorer:
     def score_roles(self, blue, red):
         """blue, red: (n, 5) champion ids in role order. Blue win logit."""
         r = np.arange(5)
-        return self.side + self.value[blue, r].sum(1) - self.value[red, r].sum(1)
+        z = self.side + self.value[blue, r].sum(1) - self.value[red, r].sum(1)
+        if self.lane is not None:
+            z += self.duo[blue[:, 3], blue[:, 4]] - self.duo[red[:, 3], red[:, 4]] + self.lane[r, blue, red].sum(1)
+        return z
 
     def team_value(self, champs, return_perm=False):
         """champs: (n, 5) champion ids in any order. Best-assignment value over the 120 role permutations.
 
         Value only: dynamic program over sets of filled roles (champion by champion, 80 vector max/adds instead
-        of 600 gathers, ~5x faster). With return_perm, also the best assignment (PERMS row) by brute force."""
+        of 600 gathers, ~5x faster). With return_perm, also the best assignment (PERMS row) by brute force.
+        Only without matchups: with them a team's best roles depend on the enemy's (endgame.solve, final_roles)."""
+        assert self.lane is None, "additive shortcut on a scorer with matchups"
         champs = np.asarray(champs)
         if return_perm:
             r = np.arange(5)

@@ -37,7 +37,7 @@ import pandas as pd
 
 from draft_analysis.engine.endgame import Draft, candidates, exact, minimax, open_roles, win_prob
 from draft_analysis.data.ingest import ROLES
-from draft_analysis.engine.scorer import KAPPA, Scorer
+from draft_analysis.engine.scorer import KAPPA, LOW_DATA, Scorer, data_label
 
 ORDER = ([("F", "ban"), ("S", "ban")] * 3 + [("F", "pick"), ("S", "pick"), ("S", "pick"), ("F", "pick"), ("F", "pick"), ("S", "pick")]
          + [("S", "ban"), ("F", "ban")] * 2 + [("S", "pick"), ("F", "pick"), ("F", "pick"), ("S", "pick")])
@@ -300,7 +300,8 @@ def recommend(scorer, st, top=5):
                 if r in (open_roles(scorer, team) if len(team) < 5 else []):
                     g[r] = scorer.search_value[c, r]
             r = int(np.argmax(g)) if np.isfinite(g).any() else int(np.argmax(scorer.search_value[c]))
-            row |= {"role": ROLES[r], "strength": scorer.strength[c, r], "sd": scorer.sd[c, r], "coverage": scorer.coverage[c, r]}
+            row |= {"role": ROLES[r], "strength": scorer.strength[c, r], "sd": scorer.sd[c, r], "coverage": scorer.coverage[c, r],
+                    "data": data_label(scorer.coverage[c, r])}
         rows.append(row)
     return side, kind, pd.DataFrame(rows, index=range(1, len(rows) + 1))
 
@@ -546,7 +547,8 @@ def main():
     how = "exact" if st.step >= PHASE2_BANS else f"search {DEPTH} moves deep over the {ROOT} best-looking moves"
     print(f"{side} to {kind} (draft position {st.step + 1} of 20, {how}, {time.time() - t:.1f}s). win% = {side}'s win "
           "probability under best play by both teams (side + draft, equal teams, strength - kappa x sd). For a ban, "
-          "role/strength/sd/coverage are the champion's for the opponent. sd = uncertainty of strength (0.04 is ~1 win% point).")
+          "role/strength/sd/coverage are the champion's for the opponent. sd = uncertainty of strength (0.04 is ~1 win% point); "
+          f"coverage under {LOW_DATA:.0f} = low: maybe good, the data can't say.")
     print(table.round(3).to_string())
 
 

@@ -6,7 +6,9 @@ S maximizes its win probability, F minimizes it. A pick commits a champion, and 
 end by the team's best assignment (flex picks), so search only chooses champions. Unavailable: picked,
 banned, and locked out by fearless (champions.fearless_locks), which count as extra bans.
 
-Two solvers:
+Three solvers. solve() is the one the recommend command uses: it has the lane counters and bot-sup duos learned from
+SoloQ, which passed the 2026 test. The other two are for additive scorers (champion strengths only), which
+search.py's earlier phases still use:
 - minimax(): general. Scores every leaf with scorer.score (any scorer: pairwise terms later), all legal moves
   at the root, and deeper only the top PER_ROLE champions per (team, role that team can still fill). For an
   additive scorer that pruning is exact: a champion outside the top 4 for a role always has a better one for
@@ -16,6 +18,7 @@ Two solvers:
   only through the shared pool: tables of each team's value for every pair of added champions, and "best
   remaining" via top-k lists. Exact over all moves without pruning. Used for validation (fast) and as the
   correctness check on minimax().
+- solve(): with matchups. See its docstring; tests/test_endgame.py checks it against brute force. ~1 s for S4.
 
 Usage:
     python -m draft_analysis.engine.endgame recommend --first-pick red --blue "Ambessa,Xin Zhao,Azir" \\
@@ -33,11 +36,12 @@ import pandas as pd
 from draft_analysis.model.champions import fearless_locks, patch_order
 from draft_analysis.data.ingest import ROLES
 from draft_analysis.paths import PROCESSED_DIR, versioned
-from draft_analysis.engine.scorer import KAPPA, SCALE, Scorer
+from draft_analysis.engine.scorer import KAPPA, LOW_DATA, PENALTY, PERMS, SCALE, Scorer, data_label
 from draft_analysis.engine.strength_table import data_note, fit, fit_path, load_table
 
 ENDGAME = "SFFS"
 PER_ROLE = 4
+PROBES, CHUNK = 6, 32  # solve(): speed only, any values give the same answer
 
 
 @dataclass
@@ -179,6 +183,123 @@ def exact(scorer, draft, pool=None):
     return avail, z + scorer.side
 
 
+@dataclass
+class Lineups:
+    """The role assignments worth considering for a list of teams: per team, those with the fewest ineligible slots."""
+    champs: np.ndarray  # (rows, 5) champion ids in role order, rows of one team next to each other
+    value: np.ndarray  # strengths + bot-sup duo, minus the penalty for ineligible slots
+    team: np.ndarray  # which team each row belongs to
+    bad: np.ndarray  # per team: ineligible slots
+
+    def of(self, teams):
+        """Only these teams (ascending), renumbered."""
+        new = np.full(len(self.bad), -1)
+        new[teams] = np.arange(len(teams))
+        keep = new[self.team] >= 0
+        return Lineups(self.champs[keep], self.value[keep], new[self.team[keep]], self.bad[teams])
+
+    def starts(self):
+        return np.flatnonzero(np.r_[True, np.diff(self.team) > 0])
+
+
+def lineups(scorer, fixed, added):
+    """Lineups of the teams `fixed` + each row of `added`."""
+    teams = np.c_[np.tile(np.array(fixed, int), (len(added), 1)), added].astype(int)
+    P, r = teams[:, PERMS], np.arange(5)
+    bad = (~scorer.eligible[P, r]).sum(2)
+    team, perm = np.where(bad == bad.min(1, keepdims=True))
+    c = P[team, perm]
+    value = scorer.value[c, r].sum(1) + scorer.duo[c[:, 3], c[:, 4]] - PENALTY * bad.min(1)[team]
+    return Lineups(c, value.astype(np.float32), team, bad.min(1))
+
+
+def settled(scorer, s, f):
+    """(teams of s x teams of f): s's logit without the side term, once both settle their flex roles. s, which picks
+    last, responds to f's roles. The order hardly matters: in 96% of real drafts it moves nothing by 0.25 points."""
+    q = s.value[:, None] - f.value[None]
+    for r in range(5):
+        q += scorer.lane32[r][s.champs[:, r]][:, f.champs[:, r]]
+    return np.minimum.reduceat(np.maximum.reduceat(q, s.starts(), axis=0), f.starts(), axis=1)
+
+
+def solve(scorer, draft):
+    """minimax() for a scorer with lane counters and duos: exact over all legal moves, with both teams' roles settled
+    together. Lane counters tie the teams' values to each other, so neither exact()'s tables nor minimax()'s pruning
+    holds. Instead final teams of S meet final teams of F, one matrix per root pick. Two shortcuts, both exact:
+    - Teams that need an ineligible role are dropped wherever enough others stay available that the penalty would
+      never be worth paying.
+    - For S's 4th pick, F's pairs are first scored against only PROBES of S's last picks. That can only underrate S's
+      best reply, so a pair that already looks worse for F than another pair's full value can't be F's choice."""
+    seq = draft.remaining()
+    S, F = draft.team("S"), draft.team("F")
+    avail = draft.available(len(scorer.names))
+    m, nS, nF = len(avail), seq.count(S), seq.count(F)
+    pairs = np.array(list(itertools.combinations(range(m), 2)))
+    options = {0: np.zeros((1, 0), int), 1: np.arange(m)[:, None], 2: pairs}
+    fo = options[nF]
+    s, f = lineups(scorer, draft.picks[S], avail[options[nS]]), lineups(scorer, draft.picks[F], avail[fo])
+
+    def replies(s_teams, zs, f, fo):
+        """S's best last pick against each team of f: its value, and which of zs (positions in avail) it is."""
+        q = settled(scorer, s.of(s_teams), f)
+        for col in fo.T:  # already picked by F
+            q[zs[:, None] == col[None]] = -np.inf
+        k = q.argmax(0)
+        return q[k, np.arange(q.shape[1])], zs[k]
+
+    def enough(bad, n):  # fewest ineligible slots that leaves n teams to choose from
+        return bad <= np.sort(bad)[min(n, len(bad)) - 1]
+
+    u, lines = np.empty(m), [None] * m
+    if nS == 2:
+        index = np.zeros((m, m), int)
+        index[pairs[:, 0], pairs[:, 1]] = index[pairs[:, 1], pairs[:, 0]] = np.arange(len(pairs))
+        for level in np.unique(f.bad):  # F needs a team left whichever champion S takes
+            f_teams = np.flatnonzero(f.bad <= level)
+            if np.bincount(fo[f_teams].ravel(), minlength=m).max() < len(f_teams):
+                break
+        f, fo = f.of(f_teams), fo[f_teams]
+        best = np.full(len(s.bad), -np.inf, np.float32)
+        np.maximum.at(best, s.team, s.value)
+        for x in range(m):
+            zs = np.delete(np.arange(m), x)
+            zs = zs[enough(s.bad[index[x, zs]], 3)]
+            probes = np.sort(zs[np.argsort(-best[index[x, zs]], kind="stable")[:PROBES]])
+            low = replies(index[x, probes], probes, f, fo)[0]
+            low[(fo == x).any(1)] = np.inf
+            order = np.argsort(low, kind="stable")
+            u[x] = np.inf
+            for k in range(0, len(order), CHUNK):
+                j = order[k:k + CHUNK]
+                j = np.sort(j[low[j] < u[x]])
+                if not len(j):
+                    break
+                v, z = replies(index[x, zs], zs, f.of(j), fo[j])
+                i = v.argmin()
+                if v[i] < u[x]:
+                    u[x], lines[x] = v[i], [x, *fo[j[i]], z[i]]
+    elif nF == 0:
+        u, lines = settled(scorer, s, f)[:, 0], [[x] for x in range(m)]
+    else:
+        zs = np.flatnonzero(enough(s.bad, nF + 1))
+        v, z = replies(zs, zs, f, fo)
+        for x in range(m):
+            j = np.flatnonzero((fo == x).any(1))
+            j = j[v[j].argmin()]
+            u[x], lines[x] = v[j], [x, *fo[j][fo[j] != x], z[j]]
+    return avail, scorer.side + (u if S == "blue" else -u), lambda i: [int(avail[k]) for k in lines[i]]
+
+
+def final_roles(scorer, draft):
+    """A completed draft's settled roles: {side: champions in role order}, and blue's logit."""
+    S, F = draft.team("S"), draft.team("F")
+    s, f = (lineups(scorer, draft.picks[x], np.zeros((1, 0), int)) for x in (S, F))
+    q = s.value[:, None] - f.value[None] + sum(scorer.lane32[r][np.ix_(s.champs[:, r], f.champs[:, r])] for r in range(5))
+    j = q.max(0).argmin()
+    i = q[:, j].argmax()
+    return {S: s.champs[i], F: f.champs[j]}, scorer.side + float(q[i, j]) * (1 if S == "blue" else -1)
+
+
 def sigmoid(x):
     return 1 / (1 + np.exp(-x))
 
@@ -187,27 +308,42 @@ def win_prob(z, side):
     return sigmoid(z if side == "blue" else -z)
 
 
-def recommend(scorer, draft, top=5):
-    """Top moves for whoever is on the clock: P(win) under best play, drop to the next move, coverage, PV."""
+def recommend(scorer, draft, top=5, maybes=0):
+    """Top moves for whoever is on the clock: P(win) under best play, drop to the next move, coverage, PV.
+    With matchups, also the pick's lane edge and duo value (logits) at the end of that line.
+    maybes: add this many of the next best picks with little pro data (rows keep their rank as index)."""
     seq = draft.remaining()
     side = seq[0]
-    root, z, pv = minimax(scorer, draft)
+    root, z, pv = (minimax if scorer.lane is None else solve)(scorer, draft)
     p = win_prob(z, side)
     order = np.argsort(-p, kind="stable")
-    rows = []
-    for rank, i in enumerate(order[:top]):
+    rows = {}
+    for rank, i in enumerate(order):
+        if rank >= top and (len(rows) >= top + maybes or scorer.coverage[root[i]][scorer.eligible[root[i]]].min() >= LOW_DATA):
+            continue
         line = pv(i)
         final = draft
         for s, c in zip(seq, line):
             final = final.after(s, c)
-        _, perm = scorer.team_value(np.array([final.picks[side]]), return_perm=True)
-        role = int(np.where(np.array(final.picks[side])[perm[0]] == root[i])[0][0])
+        matchup = {}
+        if scorer.lane is None:
+            _, perm = scorer.team_value(np.array([final.picks[side]]), return_perm=True)
+            role = int(np.where(np.array(final.picks[side])[perm[0]] == root[i])[0][0])
+        else:
+            roles, _ = final_roles(scorer, final)
+            own, enemy = roles[side], roles["red" if side == "blue" else "blue"]
+            role = int(np.where(own == root[i])[0][0])
+            matchup["matchup"] = f"{scorer.lane[role, own[role], enemy[role]]:+.2f} vs {scorer.names[enemy[role]]}"
+            if role >= 3:
+                matchup["matchup"] += f", {scorer.duo[own[3], own[4]]:+.2f} with {scorer.names[own[7 - role]]}"
+        if rank >= top and not (scorer.eligible[root[i], role] and scorer.coverage[root[i], role] < LOW_DATA):
+            continue
         cont = " → ".join(f"{s} {scorer.names[c]}" for s, c in zip(seq[1:], line[1:]))
-        rows.append({"pick": scorer.names[root[i]], "role": ROLES[role], "win%": 100 * p[i],
+        rows[rank + 1] = ({"pick": scorer.names[root[i]], "role": ROLES[role], "win%": 100 * p[i],
                      "drop": 100 * (p[i] - p[order[rank + 1]]) if rank + 1 < len(order) else np.nan,
-                     "coverage": scorer.coverage[root[i], role], "strength": scorer.strength[root[i], role],
-                     "sd": scorer.sd[root[i], role], "then": cont})
-    return side, pd.DataFrame(rows, index=range(1, len(rows) + 1))
+                     "coverage": scorer.coverage[root[i], role], "data": data_label(scorer.coverage[root[i], role]),
+                     "strength": scorer.strength[root[i], role], "sd": scorer.sd[root[i], role], **matchup, "then": cont})
+    return side, pd.DataFrame.from_dict(rows, orient="index")
 
 
 def describe_team(scorer, champs):
@@ -354,11 +490,18 @@ def validate(kappas=(KAPPA,)):
             examples(games, rows, res, scorers)
 
 
+def without_penalties(res):
+    """Drop games where a real pick only fits in an ineligible role. PENALTY makes its regret 30+ points (others stay
+    under ~13), which isn't a claim about strength, and those few games swamp the slope of result on regret."""
+    return res[~res.game.isin(res.game[res.regret > 0.3])]
+
+
 def outcome_check(games, res):
     """Do teams that deviated more from the solver lose more? Logistic regression of the result on the
     regret difference (red's total minus blue's, in win-probability units), with bootstrap over series."""
     from sklearn.linear_model import LogisticRegression
 
+    res = without_penalties(res)
     tot = res.pivot_table(index="game", columns="side", values="regret", aggfunc="sum").dropna()
     g = tot.index.to_numpy()
     y = games.blue_win.to_numpy()[g]
@@ -376,7 +519,7 @@ def outcome_check(games, res):
             pick = np.concatenate([groups[i] for i in rng.integers(0, len(groups), len(groups))])
             boot.append(LogisticRegression(C=1e6).fit(X[pick], y[pick]).coef_[0][0])
         lo, hi = np.percentile(boot, [2.5, 97.5])
-        print(f"  {label}: {coef:.2f} logits per unit of win probability [{lo:.2f}, {hi:.2f}] (model's own value would be ~4)")
+        print(f"  {label}: {coef:.2f} logits per unit of win probability [{lo:.2f}, {hi:.2f}] (a right model gives ~3 / ~4)")
     big = np.abs(x) > 0.02
     print(f"  games where one team's regret is 2+ points larger ({big.sum()}): that team won {np.mean((x[big] > 0) != (y[big] == 1)):.3f}")
     print(f"  mean total regret per team-game: {100 * tot.to_numpy().mean():.2f} points")
@@ -443,9 +586,8 @@ def main():
     if args.mode == "validate":
         return validate()
 
-    t, side = load_table(args.cut, args.patch)
-    print(data_note(args.cut, args.patch))
-    sc = Scorer(t, side, kappa=args.kappa)
+    sc = Scorer(*load_table(args.cut, args.patch, pairs=True), kappa=args.kappa)
+    print(data_note(args.cut, args.patch, pairs=True))
     picks = {"blue": parse_names(sc, args.blue), "red": parse_names(sc, args.red)}
     bans, locks = parse_names(sc, args.bans), parse_names(sc, args.fearless)
     d = Draft(args.first_pick, picks, set(bans) | set(locks))
@@ -455,19 +597,24 @@ def main():
             desc, _ = describe_team(sc, picks[s])
             print(f"{s}: {desc}")
     if seq == []:
-        z = sc.score(np.array([picks["blue"]]), np.array([picks["red"]]))[0]
+        z = final_roles(sc, d)[1]
         print(f"Completed draft: blue wins {100 * sigmoid(z):.1f}% (side + draft, equal teams, kappa {args.kappa})")
         return
     if seq is None or (len(bans) < 10 and not args.bans_done):
         print(f"Before the endgame ({len(picks['blue'])} + {len(picks['red'])} picks, {len(bans)} bans): "
               "search over earlier phases isn't built yet, so only the picks so far are scored above.")
         return
-    on_clock, table = recommend(sc, d, args.top)
+    on_clock, table = recommend(sc, d, args.top, maybes=3)
     print(f"\n{on_clock} to pick ({ENDGAME[4 - len(seq)]}{len(picks[on_clock]) + 1}), "
           f"patch {args.patch or 'latest'}, kappa {args.kappa}. win% = {on_clock}'s win probability under best play by both "
           "teams (side + draft, equal teams, champion values strength - kappa x sd); coverage = recency-weighted pro games "
-          "of that champion-role; sd = uncertainty of its strength (0.04 is ~1 win% point); then = best continuation.")
-    print(table.round(3).to_string())
+          f"of that champion-role, under {LOW_DATA:.0f} = low: maybe good, the data can't say; sd = uncertainty of its "
+          "strength (0.04 is ~1 win% point); matchup = its lane edge (and bot-sup duo) if the draft ends as in "
+          "then = best continuation.")
+    print(table[:args.top].round(3).to_string())
+    if len(table) > args.top:
+        print("\nMaybe good, but little pro data (their overall rank on the left):")
+        print(table[args.top:].round(3).to_string())
 
 
 if __name__ == "__main__":

@@ -40,36 +40,37 @@ SIGMA, REVERT = 0.12, 40.0  # draft model v1
 OFFROLE = 90.0  # role-share half-life in days (90 and 365 tied in tuning)
 
 
-def fit_path(cut):
-    return STRENGTH_DIR / f"fit_{cut or 'all'}.npz"
+def fit_path(cut, pairs=False):
+    return STRENGTH_DIR / f"fit_{cut or 'all'}{'_pairs' if pairs else ''}.npz"
 
 
-def fit(cuts):
+def fit(cuts, pairs=False):
     """Fit the v1 draft model on games before each cut (None = all games), warm-starting each from the last.
     Saves each fit, with the model's own predict_draft and off-role part for every game (for the scorer
-    consistency check)."""
+    consistency check). pairs: with the SoloQ lane counters and duos (soloq_pairs.py), whose learned weight is saved too."""
     from draft_analysis.model.draft_model import model_kwargs, setup
     from draft_analysis.ratings.joint_ratings import Model
 
     ctx = setup()
     games = ctx[0]
-    model = Model(*ctx[1:4], **model_kwargs(ctx, SIGMA, REVERT, offrole=OFFROLE))
+    model = Model(*ctx[1:4], **model_kwargs(ctx, SIGMA, REVERT, offrole=OFFROLE, pairs=int(pairs)))
     STRENGTH_DIR.mkdir(parents=True, exist_ok=True)
     for cut in sorted(cuts, key=lambda c: c or "9999"):
         n = len(games) if cut is None else int(np.searchsorted(games.date.to_numpy(), np.datetime64(cut)))
         model.fit(n)
         cs = model.cs
-        w = model.theta[model.draft0 + cs.S:-1]  # the role-share bins' weights
-        np.savez(fit_path(cut), strength=model.theta[model.draft0:model.draft0 + cs.S], side=model.side, offrole_w=w,
+        w = model.theta[model.draft0 + cs.S:-1]  # the role-share bins' weights, then the pairs' one
+        w, pair_w = (w[:-1], w[-1]) if pairs else (w, 0.0)
+        np.savez(fit_path(cut, pairs), pair_w=pair_w, strength=model.theta[model.draft0:model.draft0 + cs.S], side=model.side, offrole_w=w,
                  p_train=1 / (1 + np.exp(-(model.A[:n] @ model.theta))), n_train=n,
-                 draft_pred=model.predict_draft(np.arange(len(games))), offrole_pred=model.X @ w)
-        print(f"fit before {cut or 'end'}: {n} games, side {model.side:+.3f}, off-role weights {np.round(w, 3)}")
+                 draft_pred=model.predict_draft(np.arange(len(games))), offrole_pred=model.X[:, :len(w)] @ w)
+        print(f"fit before {cut or 'end'}: {n} games, side {model.side:+.3f}, off-role weights {np.round(w, 3)}" + (f", pair weight {pair_w:.2f}" if pairs else ""))
 
 
-def load_fit(cut):
-    path = fit_path(cut)
+def load_fit(cut, pairs=False):
+    path = fit_path(cut, pairs)
     if not path.exists() or "offrole_w" not in np.load(path):
-        fit([cut])
+        fit([cut], pairs)
     f = np.load(path)
     return f["strength"], float(f["side"]), f["p_train"], int(f["n_train"]), f["offrole_w"]
 
@@ -152,28 +153,41 @@ def build_table(games, cs, strength, p_train, n_train, patch, offrole_w, end):
 _CACHE = {}
 
 
-def load_table(cut=None, patch=None, games=None):
+def load_pairs(cut=None):
+    """SoloQ pair table (soloq_pairs.py) from SoloQ games before `cut`, times the weight pro games gave it."""
+    from draft_analysis.model.soloq_pairs import fit_tables, table_path
+
+    if not table_path(cut).exists():
+        fit_tables([cut])
+    t = pd.read_parquet(table_path(cut))
+    load_fit(cut, pairs=True)
+    return t.assign(value=t.value * float(np.load(fit_path(cut, pairs=True))["pair_w"]))
+
+
+def load_table(cut=None, patch=None, games=None, pairs=False):
     """Strength table for `patch` (default: the latest patch in the data) from the fit before `cut`, and the
-    fit's side term. Cached in data/strength/."""
+    fit's side term. Cached in data/strength/. pairs: from the fit with the SoloQ pairs, and load_pairs(cut) as a
+    third value: Scorer(*load_table(..., pairs=True))."""
     games = pd.read_parquet(PROCESSED_DIR / "games.parquet") if games is None else games
     patch = patch or patch_order(games)[-1]
-    path = STRENGTH_DIR / f"table_{cut or 'all'}_{patch}.parquet"
-    strength, side, p_train, n_train, offrole_w = load_fit(cut)
+    path = STRENGTH_DIR / f"table_{cut or 'all'}_{patch}{'_pairs' if pairs else ''}.parquet"
+    strength, side, p_train, n_train, offrole_w = load_fit(cut, pairs)
+    extra = (load_pairs(cut),) if pairs else ()
     if path.exists():
-        return pd.read_parquet(path), side
+        return pd.read_parquet(path), side, *extra
     if "cs" not in _CACHE:
         _CACHE["cs"] = ChampionStates(games, reworks=False)
     end = cut or games.date.max() + pd.Timedelta(days=1)
     t = build_table(games, _CACHE["cs"], strength, p_train, n_train, patch, offrole_w, end)
     t.to_parquet(path)
-    return t, side
+    return t, side, *extra
 
 
-def data_note(cut=None, patch=None):
+def data_note(cut=None, patch=None, pairs=False):
     """What the numbers rest on, for the CLIs: the fit's last game, and whether `patch` is newer than its data."""
     games = pd.read_parquet(PROCESSED_DIR / "games.parquet", columns=["date", "patch"])
     patch = patch or patch_order(games)[-1]
-    trained = games[:load_fit(cut)[3]]
+    trained = games[:load_fit(cut, pairs)[3]]
     newest = patch_order(trained)[-1]
     note = f"Fit on {len(trained):,} pro games through {trained.date.iloc[-1]:%Y-%m-%d}, latest patch {newest}."
     if patch_key(patch) > patch_key(newest):

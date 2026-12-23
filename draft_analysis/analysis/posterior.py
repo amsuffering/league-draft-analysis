@@ -27,7 +27,7 @@ import pandas as pd
 from scipy.linalg import solve_banded
 
 from draft_analysis.model.champions import ChampionStates, fearless_locks, patch_order
-from draft_analysis.engine.endgame import MONTHS, endgame_rows, regrets
+from draft_analysis.engine.endgame import MONTHS, endgame_rows, regrets, without_penalties
 from draft_analysis.data.ingest import ROLES
 from draft_analysis.paths import PROCESSED_DIR, versioned
 from draft_analysis.engine.scorer import KAPPA, Scorer
@@ -158,12 +158,12 @@ def slope(x, y, rating=None):
 
 def ppc(kappa=KAPPA):
     """Posterior predictive check of endgame.outcome_check. Its regression of the result on the regret difference
-    gave 0.43 / 0.59 (with ratings) against "~4 if the model were right". Here outcomes are simulated from the
+    gives ~3.4 / 4.0 (with ratings), once games with a penalized pick are left out. Here outcomes are simulated from the
     model itself (rating diff + side + the actual draft's strength, each draw of the posterior taken as the
     truth) and the same regression is rerun on the same regrets: the slope the model really predicts, with its
     sampling spread. Also with the draft's true effect scaled by c (c = 0: draft doesn't matter)."""
     games = pd.read_parquet(PROCESSED_DIR / "games.parquet")
-    res = endgame_regrets(games, kappa)
+    res = without_penalties(endgame_regrets(games, kappa))
     tot = res.pivot_table(index="game", columns="side", values="regret", aggfunc="sum").dropna()
     g = tot.index.to_numpy()
     x = (tot["red"] - tot["blue"]).to_numpy()
