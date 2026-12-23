@@ -258,7 +258,20 @@ Power is low: if any one tool setting were exactly right, the expected gain over
 
     - Check: with results simulated from the baseline (no pair effects) the same model loses 6.9e-4, so the gain isn't an artifact of the method.
     - Largest: Sylas over Malphite top, Kayle over Garen top, Galio over Akali mid, Rell over Nautilus sup; Lucian/Tristana/Zeri + Yuumi, Samira + Nautilus, Kalista + Renata Glasc up, Ezreal + Yuumi and Ashe + Nautilus down. Arvind: the duos look accurate (lane counters not commented on).
-    - Not shown: that any of it carries over to pro games, where the same pairs learned from pro data gave nothing. Part of it may be who plays the pick (mains, duos) rather than the matchup.
+    - Not shown: that any of it carries over to pro games, where the same pairs learned from pro data gave nothing. Part of it may be who plays the pick (mains, duos) rather than the matchup. (It does carry over: next entry.)
+  - **2026-12-22 SoloQ pairs on pro games: they carry over. First interaction term that helps.** Scratch experiment, 2024–25 only (20,245 games), 2026 unspent. The pair values come only from SoloQ; pro games learn one weight for them, on top of v1's walk-forward logit (1 = worth as much as in SoloQ). Rules fixed before running: interval by series above 0, at most 5% of shuffled-champion placebos as high, and ≥ 0.0005 gain with the weight learned on the other year.
+
+    | pairs (from all 1.2M SoloQ games) | weight | gain, weight from the other year (×1e-4) |
+    |---|---|---|
+    | **lane counters + bot-sup (primary)** | **+0.77 [+0.51, +1.01]** | **+7.3 [+0.9, +14.4]** |
+    | lane counters | +0.71 [+0.44, +0.97] | +6.3 [+1.0, +11.7] |
+    | bot-sup | +1.08 [+0.40, +1.78] | −0.1 [−3.9, +3.6] |
+    | all enemy and team pairs | +0.71 [+0.54, +0.89] | +14.8 [+6.6, +22.9] |
+
+    - Placebo (champions trade places with similarly popular ones in their role, 300 times): mean 0.00, sd 0.16, none as high as 0.77. It isn't leftover champion strength either: with SoloQ strength as a second feature the pairs keep +0.74 [+0.47, +0.99] (strength: +0.45 [+0.22, +0.69]).
+    - **Fully as-of check** (Feb–Dec 2025, 9,524 games: pairs from SoloQ before each month, weight from earlier pro months): lane + bot-sup +5.8 [+0.7, +11.0], all pairs +5.6 [−1.3, +12.4], lane + bot-sup + SoloQ strength +6.6 [+0.6, +12.7]. It grows with SoloQ volume (67k games in Feb, 453k in Dec): July–December alone gives +11.4 and +15.2.
+    - Why pro data alone found nothing: a median of 4 pro games per pair, against 600–2,800 SoloQ games behind a typical lane matchup.
+    - Caveats: the bot-sup part alone isn't established out of year, and the pair settings were tuned on late-2026 SoloQ. Not in the code yet. Lane counters make the two teams' values depend on each other, so the solver's exactness arguments (additive values) stop holding once this is in the scorer.
 - **Champion strength across sources:** shared strength + learned per-source offset (e.g. a pro offset). Pro offsets are expected to be fairly stable across patches (Azir/Kalista-type champions).
 - **Presence (pick + ban rate)** is a strength signal, especially in pro. The strongest champions get banned, so their win rate when picked is a biased sample.
 - **Side (blue/red)** term, varying by patch.
