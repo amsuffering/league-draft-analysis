@@ -20,7 +20,8 @@ import numpy as np
 import pandas as pd
 
 from draft_analysis.data.ingest import ROLES
-from draft_analysis.paths import PROCESSED_DIR
+from draft_analysis.paths import PROCESSED_DIR, versioned
+from draft_analysis.ratings.baseline import TEST_END, TEST_START, WARMUP_END
 from draft_analysis.model.champions import patch_ranks
 from draft_analysis.engine.scorer import Scorer
 from draft_analysis.engine.strength_table import load_fit, load_table
@@ -41,10 +42,10 @@ def logit_fit(X, y, offset, iters=25):
     return b
 
 
-def picks(games, start="2026-01-01", end=None):
+def picks(games, start, end):
     """Per game from start to end: predicted strength (κ = 0) of each pick, its bucket, whether it's a top-TOP of its role,
     and whether the game's patch was unseen at the fit cut. Returns (game rows, strengths (n, 2, 5), top flags)."""
-    keep = (games.date >= start) & (games.date < (end or "9999")) & games.patch.notna()
+    keep = (games.date >= start) & (games.date < end) & games.patch.notna()
     rows = np.where(keep.to_numpy())[0]
     month = games.date.dt.strftime("%Y-%m-01").to_numpy()
     s = np.zeros((len(rows), 2, 5))
@@ -85,15 +86,15 @@ def report(label, groups, s, y, offset, series, n_boot=500, seed=0):
         print(f"  {g:22s} {sel.sum():6d} {s[sel].mean():+14.3f} {b[j]:12.2f}   [{lo[j]:5.2f}, {hi[j]:5.2f}]")
 
 
-PERIODS = {"test": ("2026-01-01", None, "D_all_s0.12_r40.0"),  # daily walk-forward refits
-           "tune": ("2024-01-01", "2026-01-01", "W_2026-01-01_s0.12_r40.0")}  # weekly refits, draft_model tune
+PERIODS = {"test": (TEST_START, TEST_END, "D_all_s0.12_r40.0"),  # daily walk-forward refits
+           "tune": (WARMUP_END, TEST_START, "W_2026-01-01_s0.12_r40.0")}  # weekly refits, draft_model tune
 
 
 def setup(games, period):
     """Picks plus the fixed offset (walk-forward rating diff + side), results and series ids for a period."""
     start, end, wf_name = PERIODS[period]
     rows, s, top, new_patch = picks(games, start, end)
-    wf = np.load(PROCESSED_DIR.parent / "walk_forward" / f"{wf_name}.npz")["out"]  # (rating diff, draft, side)
+    wf = np.load(versioned("walk_forward") / f"{wf_name}.npz")["out"]  # (rating diff, draft, side)
     offset = np.nan_to_num(wf[0][rows]) + wf[2][rows]
     y = games.blue_win.to_numpy()[rows].astype(float)
     a, b = games.blue_team_id.fillna("").to_numpy()[rows], games.red_team_id.fillna("").to_numpy()[rows]

@@ -32,9 +32,9 @@ import pandas as pd
 
 from draft_analysis.model.champions import fearless_locks, patch_order
 from draft_analysis.data.ingest import ROLES
-from draft_analysis.paths import PROCESSED_DIR
-from draft_analysis.engine.scorer import KAPPA, Scorer
-from draft_analysis.engine.strength_table import fit, fit_path, load_table
+from draft_analysis.paths import PROCESSED_DIR, versioned
+from draft_analysis.engine.scorer import KAPPA, SCALE, Scorer
+from draft_analysis.engine.strength_table import data_note, fit, fit_path, load_table
 
 ENDGAME = "SFFS"
 PER_ROLE = 4
@@ -226,8 +226,10 @@ MONTHS = [f"2026-{m:02d}-01" for m in range(1, 12)]
 
 def endgame_rows(games, locks, ix):
     """Every 2026 game with full pick order: per endgame decision, the draft before it and the actual pick."""
+    from draft_analysis.ratings.baseline import in_test
+
     out = []
-    for g in np.where((games.date >= "2026-01-01").to_numpy())[0]:
+    for g in np.where(in_test(games))[0]:
         row = games.iloc[g]
         if not isinstance(row.first_pick_side, str):
             continue
@@ -269,7 +271,7 @@ def _regret_items(items):
     return res
 
 
-def regrets(games, rows, kappa, procs=8):
+def regrets(games, rows, kappa, procs=8, scale=SCALE):
     names = Scorer(load_table(MONTHS[0], patch_order(games)[-1], games)[0], 0).names
     scorers, items = {}, []
     month = games.date.dt.strftime("%Y-%m-01").to_numpy()
@@ -277,7 +279,7 @@ def regrets(games, rows, kappa, procs=8):
         key = (month[g], games.patch.iat[g])
         if key not in scorers:
             t, s = load_table(*key, games=games)
-            scorers[key] = Scorer(t, s, kappa=kappa)
+            scorers[key] = Scorer(t, s, kappa=kappa, scale=scale)
             assert scorers[key].names == names
         items.append((g, name, side, d, actual, key))
     _POOL["scorers"] = scorers
@@ -361,7 +363,7 @@ def outcome_check(games, res):
     g = tot.index.to_numpy()
     y = games.blue_win.to_numpy()[g]
     x = (tot["red"] - tot["blue"]).to_numpy()
-    wf = np.load(PROCESSED_DIR.parent / "walk_forward" / "D_all_s0.12_r40.0.npz")["out"]  # (rating diff, draft, side)
+    wf = np.load(versioned("walk_forward") / "D_all_s0.12_r40.0.npz")["out"]  # (rating diff, draft, side)
     rating = np.nan_to_num(wf[0][g])
     a, b = games.blue_team_id.fillna("").to_numpy()[g], games.red_team_id.fillna("").to_numpy()[g]
     series = pd.factorize(games.date.dt.date.astype(str).to_numpy()[g] + np.where(a < b, a + b, b + a))[0]
@@ -442,6 +444,7 @@ def main():
         return validate()
 
     t, side = load_table(args.cut, args.patch)
+    print(data_note(args.cut, args.patch))
     sc = Scorer(t, side, kappa=args.kappa)
     picks = {"blue": parse_names(sc, args.blue), "red": parse_names(sc, args.red)}
     bans, locks = parse_names(sc, args.bans), parse_names(sc, args.fearless)

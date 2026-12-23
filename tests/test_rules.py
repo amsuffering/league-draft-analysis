@@ -4,10 +4,12 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from draft_analysis import paths
 from draft_analysis.data.ingest import ROLES
 from draft_analysis.engine.search import ORDER
 from draft_analysis.model.champions import PICK_POSITION
 from draft_analysis.paths import PROCESSED_DIR
+from draft_analysis.ratings.baseline import in_test
 
 GAMES = PROCESSED_DIR / "games.parquet"
 
@@ -68,3 +70,20 @@ def test_blue_side_rate(games):
     """Blue wins ~53% every year; far off means the label or sides got flipped somewhere."""
     rate = games.groupby(games.date.dt.year).blue_win.mean()
     assert rate.between(0.50, 0.57).all(), rate
+
+
+def test_test_window_is_closed():
+    """New games must not join the 2026 test set (the bar, 0.5914, is on games before TEST_END)."""
+    dates = pd.to_datetime(["2025-12-31 23:00", "2026-01-01 00:00", "2026-10-30 23:59", "2026-10-31 00:00", "2027-02-01 00:00"])
+    assert in_test(pd.DataFrame({"date": dates})).tolist() == [False, True, True, False, False]
+
+
+def test_caches_follow_the_data(tmp_path, monkeypatch):
+    """Cached fits are positional, so a changed games.parquet must point to a new cache folder."""
+    monkeypatch.setattr(paths, "PROCESSED_DIR", tmp_path)
+    seen = [paths.versioned("strength")]
+    for content in (b"games", b"games + 1"):
+        (tmp_path / "games.parquet").write_bytes(content)
+        seen.append(paths.versioned("strength"))
+    assert len(set(seen)) == 3
+    assert paths.versioned("strength") == seen[-1]

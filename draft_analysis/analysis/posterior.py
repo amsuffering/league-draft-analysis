@@ -12,7 +12,7 @@ all draws at once. ~1.5 s per draw over all 182k parameters.
 A table draw on a target patch forecasts each champion-role's last state the way strength_table does, adding
 the forecast noise sigma^2 (1 - phi^2k) for k patches ahead, plus the off-role weights' own draws.
 
-Draws are saved as deviations from the fit (data/strength/draws_<cut>.npz); the mean is the cached MAP fit.
+Draws are saved as deviations from the fit (draws_<cut>.npz, next to the fits); the mean is the cached MAP fit.
 
 Usage:
     python -m draft_analysis.analysis.posterior sample --cuts 2026-01-01 2026-02-01   # ~2 min per cut at 64 draws
@@ -29,7 +29,7 @@ from scipy.linalg import solve_banded
 from draft_analysis.model.champions import ChampionStates, fearless_locks, patch_order
 from draft_analysis.engine.endgame import MONTHS, endgame_rows, regrets
 from draft_analysis.data.ingest import ROLES
-from draft_analysis.paths import PROCESSED_DIR
+from draft_analysis.paths import PROCESSED_DIR, versioned
 from draft_analysis.engine.scorer import KAPPA, Scorer
 from draft_analysis.engine.strength_table import OFFROLE, REVERT, SIGMA, STRENGTH_DIR, load_fit, load_table, offrole_adjustment, patch_rank
 
@@ -141,12 +141,12 @@ def check(cut, patch):
 
 
 def endgame_regrets(games, kappa=KAPPA):
-    """endgame.regrets on every 2026 endgame decision (the validation's numbers), cached."""
+    """endgame.regrets on every 2026 endgame decision with raw strengths (ppc simulates from the raw model), cached."""
     path = STRENGTH_DIR / f"endgame_regrets_k{kappa}.parquet"
     if not path.exists():
         names = Scorer(load_table(MONTHS[0], patch_order(games)[-1], games)[0], 0).names
         rows = endgame_rows(games, fearless_locks(games), {c: i for i, c in enumerate(names)})
-        regrets(games, rows, kappa)[0].to_parquet(path)
+        regrets(games, rows, kappa, scale=(1, 1))[0].to_parquet(path)
     return pd.read_parquet(path)
 
 
@@ -168,7 +168,7 @@ def ppc(kappa=KAPPA):
     g = tot.index.to_numpy()
     x = (tot["red"] - tot["blue"]).to_numpy()
     y = games.blue_win.to_numpy()[g].astype(int)
-    rating = np.nan_to_num(np.load(PROCESSED_DIR.parent / "walk_forward" / "D_all_s0.12_r40.0.npz")["out"][0][g])
+    rating = np.nan_to_num(np.load(versioned("walk_forward") / "D_all_s0.12_r40.0.npz")["out"][0][g])
 
     # Draft logit of each game's actual final draft (roles as played): MAP and per draw.
     cs = ChampionStates(games, reworks=False)

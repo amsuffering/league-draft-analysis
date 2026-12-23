@@ -23,7 +23,7 @@ import pandas as pd
 
 from draft_analysis.data.ingest import ROLES
 from draft_analysis.data.leagues import INTERNATIONAL_EVENTS, LEAGUE_LINEAGE, home_leagues, tier1_leagues
-from draft_analysis.paths import PROCESSED_DIR, RAW_OE_DIR
+from draft_analysis.paths import PROCESSED_DIR, RAW_OE_DIR, versioned
 from draft_analysis.ratings.elo import player_key
 
 STATS = ["golddiffat15", "xpdiffat15", "csdiffat15"]
@@ -35,13 +35,14 @@ RECENT_DAYS, MIN_RECENT_MATCHUPS = 730, 100  # ...and recently enough to get a g
 
 def player_games(games):
     """One row per player per game with lane stats, home league and whether it was a domestic game."""
-    path = PROCESSED_DIR / "player_games.parquet"
+    path = versioned("player_games").with_suffix(".parquet")
     if not path.exists():
         cols = ["gameid", "position", "side", "playerid", "playername"] + STATS
         raw = pd.concat((pd.read_csv(p, usecols=cols, low_memory=False)
                          for p in sorted(RAW_OE_DIR.glob("*_LoL_esports_match_data_from_OraclesElixir.csv"))))
         raw = raw[raw.position.isin(ROLES)]
         raw.loc[raw.playername == "MISSING", ["playername", "playerid"]] = np.nan
+        path.parent.mkdir(parents=True, exist_ok=True)
         raw.to_parquet(path, index=False)
     pg = pd.read_parquet(path)
     pg["player"] = [player_key(i, n) for i, n in zip(pg.playerid, pg.playername)]

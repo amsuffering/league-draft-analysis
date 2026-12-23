@@ -1,6 +1,6 @@
 # League Draft Analysis — Design Notes
 
-_Last updated: 2026-11-26. Living document from the initial brainstorm. Original idea: `initial.md`._
+_Last updated: 2026-12-22. Living document from the initial brainstorm. Original idea: `initial.md`._
 
 ## Goal
 
@@ -210,7 +210,20 @@ _Last updated: 2026-11-26. Living document from the initial brainstorm. Original
       At 376k games (2026-12-04) the master+ median was 111 / 127 (2025 / 2026). Coverage scaled ×3.1 for ×3.2 games, as predicted; master+ ended a bit under the ~400 forecast. Win-rate noise at the master+ median ≈ 2/√n ≈ 0.10 logits, about the size of real champion differences.
     - Tuning, 2024–25, weekly refits, `--sigma 0.12 --revert 40` (~80 s per setting): `--soloq 0` (v1) **0.6029**; 30 → 0.6037; 100 → 0.6034; 300 → 0.6033. Every setting is worse than v1, more so with less shrinkage (consistent with the feature adding mostly noise). Draft-only log loss moves the same way (0.6865 → 0.6870–0.6877). **Tuning rule failed, so the 2026 test was skipped and the test set stays unspent.** The per-role champion sanity check was skipped with it.
     - Weights at `--soloq 300`, fit on games before 2026 (posterior sd from the Laplace approximation): master+ +0.054 ± 0.092, diamond −0.036 ± 0.097, emerald −0.004 ± 0.101, platinum +0.085 ± 0.119. **All within 1 sd of 0.** Sum of the four +0.099 ± 0.194, also indistinguishable from 0. The sd of the sum is about what independent weights would give, so the tier columns aren't trading off against each other much, and pooling tiers (not done, a structural change for Arvind to decide) wouldn't obviously help.
-    - Next run planned at ~1,600 master+ games per median pro pick (noise ~0.05), about 4.5× the current coverage.
+    - Next run planned at ~1,600 master+ games per median pro pick (noise ~0.05), about 4.5× the current coverage. (Superseded by the entry below: smooth over patches first.)
+  - **2026-12-22 audit: the per-patch feature hides most of what signal there is. Suggestive, not established.** Scratch experiment, not in the code; 2024–25 only, 2026 still unspent. Same 1.2M games, but each champion-role's SoloQ wins and games are summed over earlier patches too, halving in weight every 4 patches (300 pseudo-games, still as-of the day before).
+    - Learned weight, fit on games before 2026 (± Laplace sd):
+
+      | tier | games | median effective games per pro pick | weight, alone | weight, all four together |
+      |---|---|---|---|---|
+      | master+ | 487k | 2,326 | +0.51 ± 0.15 (this patch only: +0.05 ± 0.09) | +0.47 ± 0.16 |
+      | diamond | 356k | 1,455 | +0.24 ± 0.15 | +0.08 ± 0.17 |
+      | emerald | 237k | 876 | +0.19 ± 0.14 | +0.09 ± 0.15 |
+      | platinum | 120k | 398 | +0.09 ± 0.13 | 0.00 ± 0.14 |
+      | all pooled | 1.2M | 5,105 | +0.53 ± 0.17 | |
+
+    - **Placebo:** shuffling which champion gets which SoloQ history (60 times, master+) gives weights with sd 0.19 instead of 0.15, and 2 of 60 reach the real +0.51. So p ≈ 0.03–0.05, not the 3.5 sd the Laplace interval suggests. Laplace intervals on other learned weights are probably ~1.3× too narrow as well.
+    - **Prediction barely moves:** 2024–25 log loss gain over v1 +0.0001 for master+ or all tiers pooled, −0.0001 for four separate columns. Fails the tuning rule, so 2026 wasn't spent.
 - **Champion strength across sources:** shared strength + learned per-source offset (e.g. a pro offset). Pro offsets are expected to be fairly stable across patches (Azir/Kalista-type champions).
 - **Presence (pick + ban rate)** is a strength signal, especially in pro. The strongest champions get banned, so their win rate when picked is a biased sample.
 - **Side (blue/red)** term, varying by patch.
@@ -230,7 +243,7 @@ _Last updated: 2026-11-26. Living document from the initial brainstorm. Original
 
 ## Scorer + endgame solver (2026-11-26; `strength_table.py`, `scorer.py`, `endgame.py`)
 
-- **Strength table** per (fit cut, patch), built on draft model v1 (σ 0.12, τ 40, no presence/matchups), saved in `data/strength/`. A fit takes ~5 s (+11 s setup).
+- **Strength table** per (fit cut, patch), built on draft model v1 (σ 0.12, τ 40, no presence/matchups), saved in `data/strength/<hash of games.parquet>/` (all fit caches are keyed this way since 2026-12-22: they index games and states by position, so they're invalid after an ingest). A fit takes ~5 s (+11 s setup).
   - Strength = the champion-role's state on the target patch, else its last earlier state × φ^gap (φ = e^(−1/40) per patch), else 0.
   - **sd: Laplace (curvature of the fit) restricted to the champion chains.** Game curvature Σ p(1−p) + the chain prior is tridiagonal, so the exact inverse diagonal is cheap. This ignores coupling with ratings and other champions, so it's a bit too small. Forecast variance: φ^2k·var + σ²(1 − φ^2k).
   - **sd floors around 0.07 even for champions with thousands of games**, against 0.12 for never-played. That's honest for this model: strength may drift ~0.027 per patch, so each patch's value is uncertain. So sd separates seen from unseen only weakly.
@@ -299,7 +312,7 @@ _Last updated: 2026-11-26. Living document from the initial brainstorm. Original
 
 ## Posterior draws (2026-11-27, `posterior.py`)
 
-- **What:** 64 draws per monthly 2026 fit from the full Laplace posterior N(MAP, H⁻¹) over all 182k parameters (ratings, lanes, champions, side, off-role weights), not just each champion chain. Perturbation sampling: b = A'(√(p(1−p))·e) + Σ M'(√w·e) + √ridge·e has covariance H, so H⁻¹b is an exact draw. That's one batched preconditioned CG solve, ~1.5–2.5 s per draw, ~2.5 min per cut. Saved as deviations from the cached fit in `data/strength/draws_<cut>.npz`. Table draws forecast to the target patch like the table, plus forecast noise and off-role weight draws.
+- **What:** 64 draws per monthly 2026 fit from the full Laplace posterior N(MAP, H⁻¹) over all 182k parameters (ratings, lanes, champions, side, off-role weights), not just each champion chain. Perturbation sampling: b = A'(√(p(1−p))·e) + Σ M'(√w·e) + √ridge·e has covariance H, so H⁻¹b is an exact draw. That's one batched preconditioned CG solve, ~1.5–2.5 s per draw, ~2.5 min per cut. Saved as deviations from the cached fit in `draws_<cut>.npz`, next to the fits. Table draws forecast to the target patch like the table, plus forecast noise and off-role weight draws.
 - **The table's sd was nearly right** (cut 2026-10-01, patch 16.20). Draw sd / table sd has a median of 1.01–1.03 in every coverage band (300+: 0.084 vs 0.081). Correlations between well-covered champion-roles average +0.006, no bigger than sampling noise. Coupling with ratings and other champions adds ~2%.
 - **Posterior predictive check of the regret–outcome slope.** Outcomes for 2026 were simulated from the model itself (truth = walk-forward rating diff + side + the actual draft's strength), and the same regression was rerun on the same κ = 1 endgame regrets, 64 simulated seasons each:
 
@@ -378,6 +391,7 @@ _Last updated: 2026-11-26. Living document from the initial brainstorm. Original
 ## Evaluation
 
 - Always split by time: train on patches ≤ N, test on patch N+1. Never random splits (they leak across patches).
+- **The 2026 test window is closed (2026-12-22): 2026-01-01 up to `baseline.TEST_END` = 2026-10-31.** It was open-ended, so newly ingested games would have changed what 0.5914 refers to. The date keeps exactly the 9,828 games behind every number in these notes (4 late Worlds games from Oct 30 join at the next ingest). Games from 2026-10-31 on are the next, untouched test set.
 - Metrics: accuracy, log loss, Brier score, calibration plots.
 - Success ladder:
   1. Ratings + side baseline, well calibrated.

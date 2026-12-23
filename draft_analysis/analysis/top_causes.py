@@ -20,7 +20,7 @@ import pandas as pd
 from draft_analysis.model.champions import counterpick_order, patch_ranks
 from draft_analysis.data.ingest import ROLES
 from draft_analysis.analysis.next_patch import PERIODS, report
-from draft_analysis.paths import PROCESSED_DIR
+from draft_analysis.paths import PROCESSED_DIR, versioned
 from draft_analysis.engine.scorer import Scorer
 from draft_analysis.engine.strength_table import load_fit, load_table
 
@@ -49,7 +49,7 @@ def main():
     start, end, wf_name = PERIODS["tune"]
     rows = np.where(((games.date >= start) & (games.date < end) & games.patch.notna()).to_numpy())[0]
     s, cov, gap, cp = pick_features(games, rows)
-    wf = np.load(PROCESSED_DIR.parent / "walk_forward" / f"{wf_name}.npz")["out"]
+    wf = np.load(versioned("walk_forward") / f"{wf_name}.npz")["out"]
     offset = np.nan_to_num(wf[0][rows]) + wf[2][rows]
     y = games.blue_win.to_numpy()[rows].astype(float)
     a, b = games.blue_team_id.fillna("").to_numpy()[rows], games.red_team_id.fillna("").to_numpy()[rows]

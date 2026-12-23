@@ -320,7 +320,9 @@ def game_state(scorer, row, locks, step):
 
 
 def sample_games(games, n, seed=0):
-    rows = np.where((games.date >= "2026-01-01").to_numpy() & games.first_pick_side.notna().to_numpy()
+    from draft_analysis.ratings.baseline import in_test
+
+    rows = np.where(in_test(games) & games.first_pick_side.notna().to_numpy()
                     & games[[f"{s}_pick{i}" for s in ("blue", "red") for i in range(1, 6)]].notna().all(axis=1).to_numpy())[0]
     return np.random.default_rng(seed).choice(rows, n, replace=False)
 
@@ -503,7 +505,7 @@ def live_state(scorer, first, picks, bans, locked):
 
 def main():
     from draft_analysis.engine.endgame import parse_names
-    from draft_analysis.engine.strength_table import load_table
+    from draft_analysis.engine.strength_table import data_note, load_table
 
     parser = argparse.ArgumentParser(description="Draft search: recommendations from the first ban to the last pick.")
     sub = parser.add_subparsers(dest="mode", required=True)
@@ -532,6 +534,7 @@ def main():
         return example(args.n)
 
     sc = Scorer(*load_table(args.cut, args.patch), kappa=args.kappa)
+    print(data_note(args.cut, args.patch))
     names = lambda text: [PASS if x.strip().lower() == "none" else parse_names(sc, x)[0] for x in text.split(",") if x.strip()]
     st = live_state(sc, args.first_pick, {s: names(getattr(args, f"{s}_picks")) for s in ("blue", "red")},
                     {s: names(getattr(args, f"{s}_bans")) for s in ("blue", "red")}, parse_names(sc, args.fearless))

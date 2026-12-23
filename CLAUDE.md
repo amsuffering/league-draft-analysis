@@ -11,14 +11,14 @@ Predict the win probability of a League of Legends **pro draft** (picks/bans), t
 
 ## Status
 
-- **Bar to beat: 2026 walk-forward log loss 0.5914** (draft model v1, `model/draft_model.py`; ratings alone 0.5969). Report gains with the paired bootstrap.
+- **Bar to beat: 2026 walk-forward log loss 0.5914** (draft model v1, `model/draft_model.py`; ratings alone 0.5969). The test window is closed: 2026-01-01 up to `baseline.TEST_END` (2026-10-31, 9,828 games). Report gains with the paired bootstrap.
 - Built: data ingest, joint ratings, draft model v1, scorer + exact endgame solver, early-draft search, posterior draws, next-patch check, strength recalibration (`scorer.SCALE`, a stopgap: the top of the tier list delivers only ~half).
-- In progress: SoloQ priors (`--soloq`): no signal at 1.2M games (2026-12-09, 2026 test unspent), next try at ~1,600 master+ games per median pro pick. The champion tier list hasn't been checked with the user yet.
+- In progress: SoloQ priors (`--soloq`): the per-patch feature shows no signal at 1.2M games (2026-12-09, 2026 test unspent), but smoothing SoloQ over patches gives a suggestive weight (2026-12-22), so try that before waiting for more data. The champion tier list hasn't been checked with the user yet.
 - Later: patch-to-patch strength tracking, patch-note priors, series-level fearless planning.
 
 ## Layout
 
-Packages follow the pipeline: `data/` (download, ingest, leagues, SoloQ crawl), `ratings/`, `model/`, `engine/` (strength tables, scorer, solvers: the tool), `analysis/` (diagnostics). Run modules from the project root as `.venv/bin/python -m draft_analysis.<package>.<module>`; each module's docstring gives its usage and run time. `data/` is gitignored and rebuildable from the raw CSVs (Oracle's Elixir downloads are often quota-blocked; the user downloads them in the browser). Expensive fits are cached in `data/walk_forward/` and `data/strength/`: prefer them over refitting.
+Packages follow the pipeline: `data/` (download, ingest, leagues, SoloQ crawl), `ratings/`, `model/`, `engine/` (strength tables, scorer, solvers: the tool), `analysis/` (diagnostics). Run modules from the project root as `.venv/bin/python -m draft_analysis.<package>.<module>`; each module's docstring gives its usage and run time. `data/` is gitignored and rebuildable from the raw CSVs (Oracle's Elixir downloads are often quota-blocked; the user downloads them in the browser). Expensive fits are cached in `data/walk_forward/<version>/` and `data/strength/<version>/`, where version = hash of `games.parquet` (`paths.versioned`): prefer them over refitting. An ingest that changes the data starts a new version, so everything refits. The hash doesn't see code changes: delete the affected files after changing the model.
 
 `timeout 120 .venv/bin/python -m pytest -q tests` checks the draft order and the data rules (patch as string, sorted dates, no banned-and-picked champions, MISSING players, blue-side rate). Run it after touching ingest or the draft order. A project hook blocks Python runs without `timeout` and `pkill -f`/`pgrep -f`.
 
@@ -37,7 +37,7 @@ The crawler runs only on the Hetzner box `league-crawler` (SSH alias; `soloq.cra
 
 ## Modeling rules
 
-- **Always split by time.** Train on the past, test on the future, refit monthly or more often in the test period. Tune hyperparameters on 2024–25 only and leave 2026 untouched as the test set.
+- **Always split by time.** Train on the past, test on the future, refit monthly or more often in the test period. Tune hyperparameters on 2024–25 only and leave 2026 untouched as the test set. Games from `TEST_END` on are the next test set: don't evaluate on them until the user decides to.
 - Report log loss (primary), accuracy, Brier score and calibration, plus the subset of games between teams from different leagues.
 - Anything fit on all data leaks into predictions: fine for rankings, not for evaluation unless refit walk-forward.
 - Expect small effects. Most drafts land near 50/50, and the value is in ranking picks.

@@ -37,7 +37,7 @@ from scipy.linalg import solve_banded
 from scipy.sparse.linalg import LinearOperator, cg
 from threadpoolctl import threadpool_limits
 
-from draft_analysis.ratings.baseline import TEST_START, WARMUP_END, features, scores, walk_forward
+from draft_analysis.ratings.baseline import TEST_START, WARMUP_END, features, in_test, scores, walk_forward
 from draft_analysis.data.ingest import ROLES
 from draft_analysis.data.leagues import LEAGUE_LINEAGE, home_leagues, tier1_leagues
 from draft_analysis.paths import PROCESSED_DIR
@@ -402,7 +402,7 @@ def main():
 
     X = features(games, {"elo": pregame_ratings(games, 48)})
     X["joint_diff"] = np.nan_to_num(diff)
-    test = (games.date >= TEST_START).to_numpy()
+    test = in_test(games)
     homes = home_leagues(games)
     cross = (homes.blue_home != homes.red_home).to_numpy()
     y = games.blue_win.to_numpy()

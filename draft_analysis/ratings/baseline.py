@@ -18,6 +18,9 @@ from draft_analysis.ratings.elo import pregame_ratings, run_openskill
 
 WARMUP_END = "2024-01-01"  # earlier games only warm up the ratings
 TEST_START = "2026-01-01"
+# Closed window, so newly ingested games can't change what "the 2026 test" means. Games from TEST_END on are the
+# next, untouched test set.
+TEST_END = "2026-10-31"
 K_GRID = [8, 16, 24, 32, 48, 64]
 # (tau: skill drift per game, inactivity_sigma: uncertainty added per year away)
 OPENSKILL_GRID = [(tau, inactive) for tau in (0.04, 0.083, 0.17, 0.33) for inactive in (1.0, 3.0)]
@@ -27,6 +30,10 @@ MODELS = {
     "Elo + side + first pick": ["elo_diff", "blue_first_pick"],
     "OpenSkill + side + first pick": ["openskill_diff", "blue_first_pick"],
 }
+
+
+def in_test(games):
+    return ((games.date >= TEST_START) & (games.date < TEST_END)).to_numpy()
 
 
 def log_loss(y, p):
@@ -89,7 +96,7 @@ def walk_forward(games, X, cols):
     trainable = (games.date >= WARMUP_END).to_numpy()
     pred = pd.Series(np.nan, index=games.index)
     model = None
-    for m in sorted(months[games.date >= TEST_START].unique()):
+    for m in sorted(months[in_test(games)].unique()):
         train = trainable & (months < m).to_numpy()
         test = (months == m).to_numpy()
         model = LogisticRegression().fit(X.loc[train, cols], y[train])
@@ -111,7 +118,7 @@ def main():
     print(f"using OpenSkill tau = {tau}, inactivity_sigma = {inactive}\n")
     X = features(games, {"elo": pregame_ratings(games, k), "openskill": openskill})
 
-    test = (games.date >= TEST_START).to_numpy()
+    test = in_test(games)
     y = games.blue_win.to_numpy()[test]
     red_fp = (games.first_pick_side == "Red").to_numpy()[test]
     homes = home_leagues(games)
@@ -127,7 +134,7 @@ def main():
               f"coefficients = {dict(zip(cols, np.round(model.coef_[0], 3)))}")
 
     print("\nblue side win rate by year:", games.groupby(games.date.dt.year).blue_win.mean().round(3).to_dict())
-    print(f"Test period: {TEST_START} onward, {test.sum()} games "
+    print(f"Test period: {TEST_START} to {TEST_END}, {test.sum()} games "
           f"({red_fp.sum()} with red first pick, {intl.sum()} between teams from different leagues)")
     print(pd.DataFrame(rows).T.round(4).to_string())
     print(f"\nCalibration of '{name}' on the test period:")

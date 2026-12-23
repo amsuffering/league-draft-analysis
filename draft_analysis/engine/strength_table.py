@@ -19,8 +19,8 @@ how much pro data is behind it, so search can't exploit a champion-role that won
   weights' own uncertainty (~0.02) isn't added to sd. The model's per-game term uses role shares as of each
   game's day, so for games after the cut the table's off-role part is an approximation.
 
-Fits (draft strengths, side, training-game probabilities) are saved to data/strength/fit_<cut>.npz, tables
-to data/strength/table_<cut>_<patch>.parquet. A fit takes ~15 s including setup.
+Fits (draft strengths, side, training-game probabilities) are saved to
+data/strength/<data version>/fit_<cut>.npz, tables to table_<cut>_<patch>.parquet next to them. A fit takes ~15 s including setup.
 
 Usage:
     python -m draft_analysis.engine.strength_table [--cut 2026-06-01] [--patch 16.10]
@@ -33,9 +33,9 @@ from scipy.linalg import solve_banded
 
 from draft_analysis.model.champions import NEW_CHAMPION, ROLE_SHARE_BINS, ChampionStates, patch_key, patch_order, role_picks_at
 from draft_analysis.data.ingest import ROLES
-from draft_analysis.paths import DATA_DIR, PROCESSED_DIR
+from draft_analysis.paths import PROCESSED_DIR, versioned
 
-STRENGTH_DIR = DATA_DIR / "strength"
+STRENGTH_DIR = versioned("strength")
 SIGMA, REVERT = 0.12, 40.0  # draft model v1
 OFFROLE = 90.0  # role-share half-life in days (90 and 365 tied in tuning)
 
@@ -169,6 +169,18 @@ def load_table(cut=None, patch=None, games=None):
     return t, side
 
 
+def data_note(cut=None, patch=None):
+    """What the numbers rest on, for the CLIs: the fit's last game, and whether `patch` is newer than its data."""
+    games = pd.read_parquet(PROCESSED_DIR / "games.parquet", columns=["date", "patch"])
+    patch = patch or patch_order(games)[-1]
+    trained = games[:load_fit(cut)[3]]
+    newest = patch_order(trained)[-1]
+    note = f"Fit on {len(trained):,} pro games through {trained.date.iloc[-1]:%Y-%m-%d}, latest patch {newest}."
+    if patch_key(patch) > patch_key(newest):
+        note += f" WARNING: no games on {patch} in the fit, so strengths are carried forward from earlier patches."
+    return note
+
+
 def main():
     parser = argparse.ArgumentParser(description="Champion x role strength table for a patch.")
     parser.add_argument("--cut", help="fit on games before this date (default: all games)")
@@ -176,6 +188,7 @@ def main():
     parser.add_argument("--role", choices=ROLES)
     args = parser.parse_args()
     t, side = load_table(args.cut, args.patch)
+    print(data_note(args.cut, args.patch))
     print(f"side (blue) {side:+.3f} logits")
     t = t[t.games > 0] if args.role is None else t[(t.games > 0) & (t.role == args.role)]
     print(t.sort_values("strength", ascending=False).head(25).round(3).to_string(index=False))

@@ -35,7 +35,7 @@ import numpy as np
 import pandas as pd
 import torch
 
-from draft_analysis.ratings.baseline import TEST_START, WARMUP_END, log_loss
+from draft_analysis.ratings.baseline import TEST_END, TEST_START, WARMUP_END, in_test, log_loss
 from draft_analysis.model.draft_model import CACHE, cached_walk, model_kwargs, paired_bootstrap, setup, sigmoid
 from draft_analysis.data.ingest import ROLES
 from draft_analysis.ratings.joint_ratings import walk_forward_diffs
@@ -178,8 +178,8 @@ def tune(ctx, z, dims, sds, kind="net"):
 
 def test(ctx, z, dim, sd, kind="net"):
     games = ctx[0]
-    t = (games.date >= TEST_START).to_numpy()
-    s = walk(ctx, z, dim, sd, TEST_START, games.date.max().normalize() + pd.Timedelta(days=1), "MS", kind=kind)
+    t = in_test(games)
+    s = walk(ctx, z, dim, sd, TEST_START, TEST_END, "MS", kind=kind)
     y = games.blue_win.to_numpy()[t]
     p0, p1 = sigmoid(z[t]), sigmoid(z[t] + s[t])
     print(f"2026 ({t.sum()} games), raw log loss: v1 {log_loss(y, p0):.4f}, v1 + synergy {log_loss(y, p1):.4f}; "

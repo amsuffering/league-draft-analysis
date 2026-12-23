@@ -11,7 +11,7 @@ Usage:
     python -m draft_analysis.model.draft_model tune --sigma 0.1 0.2 --revert 20 80   # 2024-25, weekly refits
     python -m draft_analysis.model.draft_model test --sigma 0.2 --revert 40          # 2026, daily refits
     python -m draft_analysis.model.draft_model champions --sigma 0.2 --revert 40     # strongest/weakest per role now
-Walk-forward outputs are cached in data/walk_forward/ (a full daily run takes ~8+ minutes).
+Walk-forward outputs are cached in data/walk_forward/<data version>/ (a full daily run takes ~8+ minutes).
 Run time: ~1 min per tuning setting.
 """
 import argparse
@@ -21,14 +21,14 @@ import time
 import numpy as np
 import pandas as pd
 
-from draft_analysis.ratings.baseline import TEST_START, WARMUP_END, features, log_loss, scores, walk_forward
+from draft_analysis.ratings.baseline import TEST_START, WARMUP_END, features, in_test, log_loss, scores, walk_forward
 from draft_analysis.model.champions import SOLOQ_GROUPS, ChampionStates, counterpick_order, matchup_pairs, pick_lateness, presence, role_share, soloq_strength, synergy_pairs
 from draft_analysis.data.ingest import ROLES
 from draft_analysis.ratings.joint_ratings import Games, Model, lane_coefficients, lane_matchups, walk_forward_diffs
 from draft_analysis.data.leagues import home_leagues
-from draft_analysis.paths import PROCESSED_DIR
+from draft_analysis.paths import PROCESSED_DIR, versioned
 
-CACHE = PROCESSED_DIR.parent / "walk_forward"
+CACHE = versioned("walk_forward")
 
 
 def setup():
@@ -132,7 +132,7 @@ def test(ctx, sigma, revert, half_life, lane_sd=0, cross_sd=0, ref=None, jump=No
     X["base_diff"], X["diff"], X["draft"] = np.nan_to_num(base[0]), np.nan_to_num(new[0]), np.nan_to_num(new[1])
     X["both"] = X["diff"] + X["draft"]
     y = games.blue_win.to_numpy()
-    t = (games.date >= TEST_START).to_numpy()
+    t = in_test(games)
     homes = home_leagues(games)
     cross = (homes.blue_home != homes.red_home).to_numpy()
     a, b = games.blue_team_id.fillna("").to_numpy(), games.red_team_id.fillna("").to_numpy()
