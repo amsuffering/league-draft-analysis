@@ -288,6 +288,15 @@ Power is low: if any one tool setting were exactly right, the expected gain over
     - Learned weight before 2026: 0.86 ± 0.23 (separate: lane 0.79 ± 0.25, duo 0.95 ± 0.56). One weight stays.
     - Not independent of the previous entry: the same 2025 pro games. The 2026 test is the real check. Keep it only if the 2026 interval by series excludes 0.
     - `draft_model test --bar` ignored the bar model's draft part, so it compared against that model's ratings only. Fixed before the 2026 run (v1 vs v1 now gives exactly 0).
+    - **2026 test (run once, 2026-12-22): passes. New bar 0.5903.** 9,832 games, daily refits, `draft_model test --sigma 0.12 --revert 40 --pairs 1 --bar 0.12 40 0`:
+
+      | | accuracy | log loss | Brier | cross-league log loss |
+      |---|---|---|---|---|
+      | ratings alone | 0.670 | 0.5970 | 0.2063 | 0.5662 |
+      | v1 (ratings + draft) | 0.676 | 0.5914 | 0.2038 | 0.5638 |
+      | **v1 + SoloQ pairs** | **0.679** | **0.5903** | **0.2033** | 0.5625 |
+
+      Gain over v1 by series: **+0.0012 [+0.0005, +0.0019]**. Cross-league (1,055 games): +0.0013 [−0.0008, +0.0035], so the large 2025 cross-league gain didn't repeat at that size. The draft now adds 0.0067 over ratings alone, against 0.0055 for v1.
 - **Champion strength across sources:** shared strength + learned per-source offset (e.g. a pro offset). Pro offsets are expected to be fairly stable across patches (Azir/Kalista-type champions).
 - **Presence (pick + ban rate)** is a strength signal, especially in pro. The strongest champions get banned, so their win rate when picked is a biased sample.
 - **Side (blue/red)** term, varying by patch.

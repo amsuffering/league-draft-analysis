@@ -11,9 +11,9 @@ Predict the win probability of a League of Legends **pro draft** (picks/bans), t
 
 ## Status
 
-- **Bar to beat: 2026 walk-forward log loss 0.5914** (draft model v1, `model/draft_model.py`; ratings alone 0.5970). The test window is closed: 2026-01-01 up to `baseline.TEST_END` (2026-10-31, 9,832 games). Report gains with the paired bootstrap.
+- **Bar to beat: 2026 walk-forward log loss 0.5903** (draft model v1 + SoloQ pairs, `draft_model test --sigma 0.12 --revert 40 --pairs 1`; v1 alone 0.5914, ratings alone 0.5970). The test window is closed: 2026-01-01 up to `baseline.TEST_END` (2026-10-31, 9,832 games). Report gains with the paired bootstrap.
 - Built: data ingest, joint ratings, draft model v1, scorer + exact endgame solver, early-draft search, posterior draws, next-patch check, strength recalibration (`scorer.SCALE`, a stopgap: the top of the tier list delivers only ~half).
-- In progress: SoloQ priors (`--soloq`): the per-patch feature shows no signal at 1.2M games (2026-12-09, 2026 test unspent), but smoothing SoloQ over patches gives a suggestive weight (2026-12-22), so try that before waiting for more data. **Lane counters and bot-sup duos learned from SoloQ do carry over to pro games** (`draft_model --pairs 1`, `model/soloq_pairs.py`; +0.0007 log loss on 2025, 2026-12-22). The 2026 test is unspent and the draft tool doesn't use it yet. The champion tier list hasn't been checked with the user yet.
+- In progress: SoloQ priors (`--soloq`): the per-patch feature shows no signal at 1.2M games (2026-12-09, 2026 test unspent), but smoothing SoloQ over patches gives a suggestive weight (2026-12-22), so try that before waiting for more data. **Lane counters and bot-sup duos learned from SoloQ do carry over to pro games** (`draft_model --pairs 1`, `model/soloq_pairs.py`; +0.0012 [+0.0005, +0.0019] on 2026, tested 2026-12-22). The draft tool doesn't use them yet: lane counters break the solvers' additive shortcuts. The champion tier list hasn't been checked with the user yet.
 - Later: patch-to-patch strength tracking, patch-note priors, series-level fearless planning.
 
 ## Layout
