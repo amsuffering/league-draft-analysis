@@ -87,20 +87,26 @@ class ChampionStates:
 PRESENCE_SHRINK = 10  # pseudo-games of 0 picks/bans, so a champion's first few games don't set extreme rates
 
 
+SERIES_GAP = np.timedelta64(6, "h")  # 99.9% of a series' games start within 4 h of the one before
+
+
 def fearless_locks(games):
     """For each game, the champions locked out by fearless draft: everything played earlier in its series.
 
-    Oracle's Elixir has no fearless flag, so a series (same two teams, same day) counts as fearless when no
-    champion is played twice across its games. That's 0-3% of 2024 LCK/LPL/LEC series and ~100% of most leagues
-    from 2025. A series is played within one day, so this never looks past the day being predicted.
+    Oracle's Elixir has no fearless flag, so a series counts as fearless when no champion is played twice across its
+    games. That's 0-3% of 2024 LCK/LPL/LEC series and ~100% of most leagues from 2025. A series is the same two teams
+    with rising game numbers, each game within SERIES_GAP of the last. Not "the same day": 2% of 2026's later games
+    start after midnight, which used to split their series and drop the locks. Only a game's own locks come from
+    earlier games. Whether its series is fearless looks at all of it.
     """
     a, b = games.blue_team_id.fillna("").to_numpy(), games.red_team_id.fillna("").to_numpy()
-    series = pd.Series(games.date.dt.date.astype(str).to_numpy() + np.where(a < b, a + b, b + a))
+    pair, number, date = np.where(a < b, a + b, b + a), games.game_in_series.to_numpy(), games.date.to_numpy()
     played = games[[f"{s}_{r}_champion" for s in ("blue", "red") for r in ROLES]].to_numpy()
     locks = [frozenset()] * len(games)
-    order = np.lexsort((games.game_in_series.to_numpy(), series.to_numpy()))
-    for _, rows in pd.Series(order).groupby(series.to_numpy()[order]):
-        rows = rows.to_numpy()
+    order = np.lexsort((date, pair))
+    p, n, d = pair[order], number[order], date[order]
+    same = (p[1:] == p[:-1]) & (n[1:] > n[:-1]) & (d[1:] - d[:-1] < SERIES_GAP)
+    for rows in np.split(order, np.flatnonzero(~same) + 1):
         if len(rows) < 2 or len(set(played[rows].ravel())) < played[rows].size:
             continue
         seen = set()

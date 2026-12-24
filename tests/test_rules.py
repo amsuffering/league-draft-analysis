@@ -9,7 +9,7 @@ from draft_analysis.data.ingest import ROLES
 from draft_analysis.engine.scorer import data_label
 from draft_analysis.engine.search import ORDER
 from draft_analysis.engine.strength_table import recent_share
-from draft_analysis.model.champions import PICK_POSITION
+from draft_analysis.model.champions import PICK_POSITION, fearless_locks
 from draft_analysis.paths import PROCESSED_DIR
 from draft_analysis.ratings.baseline import in_test
 
@@ -66,6 +66,17 @@ def test_missing_players_stored_empty(games):
 
 def test_first_pick_side_values(games):
     assert set(games.first_pick_side.dropna().unique()) <= {"Blue", "Red"}
+
+
+def test_fearless_series_can_cross_midnight():
+    """Games 1-3 of one series, then a new series of the same teams the next evening."""
+    games = pd.DataFrame({"date": pd.to_datetime(["2026-10-29 22:38", "2026-10-29 23:26", "2026-10-30 00:24", "2026-10-30 22:00"]),
+                          "game_in_series": [1, 2, 3, 1], "blue_team_id": ["a", "b", "a", "a"], "red_team_id": ["b", "a", "b", "b"]})
+    played = np.array([[f"C{g}{i}" for i in range(10)] for g in range(4)])
+    games[[f"{s}_{r}_champion" for s in ("blue", "red") for r in ROLES]] = played
+    locks = fearless_locks(games)
+    assert [len(x) for x in locks] == [0, 10, 20, 0]
+    assert locks[2] == set(played[:2].ravel())
 
 
 def test_blue_side_rate(games):
