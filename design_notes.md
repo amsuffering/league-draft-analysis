@@ -37,7 +37,6 @@ Thresholds and defaults here are working choices, not findings. Most were set by
 | `SCALE` ×1.13 / ×0.75 by sign | fitted on 2024–25 | Borderline: above − below = −0.39 [−0.82, +0.05]. One overall scale is 0.93 [0.80, 1.09]. But 2026, not used to fit it, shows the same shortfall above 0: 0.55 [0.16, 0.95] | keep (stopgap) | the prior or the model changes, or the next test window is opened |
 | role eligibility: coverage ≥ 5 | added after the Lulu jungle bug | No support: the 1,277 real picks it would forbid did +0.157 [+0.032, +0.300] logits better than the table says. But pros chose those on purpose, so it doesn't show that the solver could safely invent such picks | keep as a guard, together with the next row | odd roles did show up (Ambessa mid, Ryze top, 2026-12-22), hence the next row |
 | role eligibility: also ≥ 5% of the champion's own pro games (`MIN_SHARE`) | added 2026-12-22: with coverage alone, weak champions escape to a role with ~20 games in it | Real teams given the roles they really played, 2025 / 2026: 78.4 / 77.1% without it, 89.6 / 93.3% at 5%, 91.5 / 92.9% at 10%. It forbids a role really played for 5.8 / 4.2% of teams (10%: 9.0 / 8.4%) | **5%** | a real flex pick is missing from recommendations |
-| `search.EXPOSED` = 0.5: share of the enemy's best counter charged to an early pick | judgment, 2026-12-22 | Self-play, not real results: 0.5 beats 0 by 2.1 ± 0.9 points for greedy play; 0.5 vs 1 unclear | **0.5** | phase-1 search changes, or safe blind picks look over- or underrated |
 | "low: maybe" label under 100 recency-weighted pro games (`LOW_DATA`) | Arvind's idea; the number is judgment (100 games pin a win rate to about ±5 points) | Display only, changes no value or ranking | keep | too many or too few picks carry it (27% of top endgame picks do) |
 | "rare lately" label: picked in the role in under 3% of the last 90 days' pro games where it wasn't banned (`RARE_LATELY`) | added 2026-12-23; both numbers are judgment | Display only, changes no value or ranking. High ratings of such champions are unproven: they deliver 1.41 [−0.64, 3.40] of what they say (996 picks in 2026) | keep | a rare-champion check on more games settles it, or the label shows up on real meta picks |
 | ≥ 0.0005 gain on 2024–25 before spending 2026 | judgment | Decide on one year, check on the other, 2,964 setting pairs: 83% of accepted gains hold up, 323 real ones missed. "Interval excludes 0": 86%, 486 missed. "Any gain": 72%, 154 missed | keep | gains being tested are typically smaller than this |
@@ -334,6 +333,11 @@ Power is low: if any one tool setting were exactly right, the expected gain over
 - **Patch notes:** an LLM extracts structured changes (champion, ability, stat, % change, buff/nerf) → prior on the strength change. SoloQ data overrides it quickly. Testable question: does this beat a "no change" prior on day-1 predictions?
 - **Item changes → champions:** exposure = how often the champion builds the item × size of the change. This measures the champion "as played", which is what outcomes reflect. Alternative: optimal-build sources (e.g. coachless.gg).
 
+## SoloQ as a starting guess for champion strength (2026-12-23)
+
+- SoloQ strength smoothed over patches (4-patch half-life, 2.9M games, `data/soloq_prior_experiment/`): Feb–Dec 2025, on top of the current model: +0.0002 [−0.0001, +0.0004], needed 0.0005. Rare picks, where it should help most: weight +0.28 [−0.41, +0.99], and 23% of shuffled champions reach it.
+- Verdict: not adopted; 2026 not spent. Look again with more pro games to learn the weight from. Aug–Dec alone gave +0.0005 [−0.0001, +0.0012], but that split was picked afterwards.
+
 ## Completed-draft scorer requirements
 
 - Fast and batched — search will call it millions of times.
@@ -397,6 +401,11 @@ Power is low: if any one tool setting were exactly right, the expected gain over
 
 ## Early-draft search (2026-11-27, `search.py`)
 
+- **2026-12-23: phase 1 judges positions directly (`position_value`), two moves ahead. This replaces the greedy play-outs and `EXPOSED` described below.**
+  - Why: one greedy play-out per move was so noisy that the win% jumped at every step (Arvind). Along the search's own best moves, steps fell from 2.1 to 0.3 points.
+  - Drafts are about as good, scored by the phase-2 search: −0.30 ± 0.28 points (20 starts), −0.08 ± 0.17 with a prototype (26).
+  - Tried instead: averaging 16–32 play-outs still jumped and took ~90 s per draft. Learned weights didn't beat the plain formula (−0.03 ± 0.06). Charging early picks for counters (`EXPOSED`) added nothing (−0.07 ± 0.12), so it's gone.
+  - Pros against the search again (60 games from 2026): first bans median rank 8, 0.3 points of regret (1.4 before, mostly noise). First-phase picks rank 18 of about 21, 3.8 points. Phase-2 bans rank 4, 0.6 points.
 - **2026-12-22: matchups in every phase (`search recommend`); the entries below describe the additive version it replaced.**
   - Endgame: `endgame.solve()`, so both tools give the same answer.
   - Phase-2 bans: searched to the end over a pool of ~40 champions. All endgames share one table of last pairs against last pairs. Search asks "can S still get at least t?", and only bans that hit the winner's plan are tried, which loses nothing. Matches brute force on 8 small drafts. On 40 real states (Aug–Oct 2026) a pool of ~59 changes the value by 0.06 points on average, 0.6 at most. Usually ~1 s, up to ~10 s with many flex picks.
@@ -432,7 +441,7 @@ Power is low: if any one tool setting were exactly right, the expected gain over
       - Ashe bot +3.6 / +2.8 is fine early. Blitzcrank (+9.1 / +2.7) and Akali top (+12.0 / +7.5) do well both ways, but with only 130 and 35 blind picks. The per-champion term reads both as better late (blind 0.07 vs 0.16 and 0.15 late), so their early ratings are the shakiest.
       - The strengths don't know pick order. The search does: seat order, answers, and `EXPOSED` for early picks.
     - Speed: about 0.5 games/s for phase 1 whatever the number of processes (memory-bound, 4–8 is enough); phase-2 bans take 5 s per game at the median, 105 s at worst.
-  - Not done: `calibrate` rerun with matchups, a measure of how noisy phase-1 values are now, regret vs outcome for phase 1 (~100 games are far too few).
+  - Not done: regret vs outcome for phase 1 (~100 games are far too few).
 - **Whole-draft recommendations** for whoever is on the clock. Values are minimax under the draft model: blue win logit, side + draft, equal teams, strength − κ·sd. `search recommend` takes each team's bans and picks so far in their own order ("none" = no ban) and replays the draft order from first-pick side.
   - Endgame: `endgame.minimax`, exact.
   - Phase-2 bans: exact.
@@ -586,7 +595,6 @@ Power is low: if any one tool setting were exactly right, the expected gain over
 - Betting.
 - Alternatives from the 2026-11-27 overview, decided not to build for now:
   - **Neural draft model:** only with millions of SoloQ games; pro data memorizes.
-  - **Learned incomplete-draft evaluation:** not while the scorer is additive, since greedy rollouts lose only ~0.1 points.
   - **Kalman-style online updates:** they buy speed only, and a fresh table fit takes ~15 s, fast enough for a live tool.
   - **Betting-odds benchmark:** blocked, no free bulk data.
     - OddsPortal has per-match pre-match odds, with no download. Those test ratings, not drafts.

@@ -12,18 +12,20 @@ share one table, and a ban is only tried if it hits the other team's winning pla
 tests/test_search.py checks it against brute force. The pool is the only approximation: a much wider one changed 40
 real states by 0.06 win% points on average, 0.6 at most.
 
-Phase 1 (bans and picks 1-6) is too deep for that. shallow() tries the ROOT best moves by a greedy score (picks: own
-value + denial of the opponent's best; bans: the opponent's denial minus our own), plays each on greedily to the
-endgame and values that over a smaller pool. Value includes the lane and duo with picks already made, and an early
-pick is charged for how well it can be countered (EXPOSED). These values are rough: small differences are noise.
+Phase 1 (bans and picks 1-6) is too deep for that, so it's searched like a chess engine: shallow() tries the ROOT most
+promising moves and the enemy's WIDTH most promising replies, and position_value() judges the result directly: the
+picks so far, the best champions still there for the open roles, and who picks next. Until 2026-12-23 each move was
+judged by one greedy play-out to the endgame instead. One bad pick somewhere in it moved the value by several points,
+so the values jumped by 2.1 points per step along the search's own best moves, where they should stay flat.
 
 Usage:
     python -m draft_analysis.engine.search recommend --first-pick red --blue-bans "A,B,C" --red-bans "D,E,F" \
         --blue-picks "G" --red-picks "H,I" [--fearless "..."] [--patch 16.20]   # team orders; "none" = no ban
     python -m draft_analysis.engine.search check [--wide]   # phase-2 bans: the pool vs a wider one
-    python -m draft_analysis.engine.search calibrate        # shallow search vs exact at phase-2 states
-    python -m draft_analysis.engine.search validate -n 240  # pros' bans and early picks vs the search, ~4 min
-    python -m draft_analysis.engine.search example [-n ROW]  # one real draft, decision by decision (default: last game)
+    python -m draft_analysis.engine.search calibrate        # position_value against the phase-2 search, ~1 min
+    python -m draft_analysis.engine.search validate -n 60   # pros' bans and early picks vs the search, ~1.5 min
+    python -m draft_analysis.engine.search example [-n ROW]  # one real draft, decision by decision
+                                                              # (default: the last full draft before baseline.TEST_END)
 """
 import argparse
 import itertools
@@ -42,11 +44,10 @@ ORDER = ([("F", "ban"), ("S", "ban")] * 3 + [("F", "pick"), ("S", "pick"), ("S",
          + [("S", "ban"), ("F", "ban")] * 2 + [("S", "pick"), ("F", "pick"), ("F", "pick"), ("S", "pick")])
 PHASE2_BANS, ENDGAME_START = 12, 16  # positions in ORDER
 PASS = -1  # a ban that removes nothing that matters (or a missed ban)
-DEPTH, WIDTH, ROOT = 1, 6, 20  # phase-1 search: deeper or wider was no better in self-play (design_notes.md)
+DEPTH, WIDTH, ROOT = 2, 12, 20  # phase-1 search: moves looked ahead, replies tried, moves tried (see calibrate)
+PAR = 4  # position_value: an open role is worth the mean of this many best champions left
 POOL, COUNTERS, REPLIES, DUOS = 6, 14, 2, 10  # champions considered from the phase-2 bans on (see pool and check)
-LEAF_POOL, LEAF_MARGIN = dict(n=4, counters=8, replies=1, duos=6), 0.05  # smaller and faster, for valuing phase-1 leaves
 WIDE_POOL = dict(n=12, counters=16, replies=3, duos=25)
-EXPOSED = 0.5  # how much of the enemy's best counter an early pick is charged (see gains)
 GRID = 0.002  # phase-2 values are found to this many logits (0.05 win% points)
 KEEP = 10  # Phase2: speed only
 PERMS_K = {k: np.array(list(itertools.permutations(range(5), k)), int).reshape(-1 if k else 1, k) for k in range(6)}
@@ -110,21 +111,27 @@ def roles_so_far(scorer, picks):
     return {"blue": B[i], "red": R[q[i].argmin()]}
 
 
-def role_gains(scorer, roles, side, avail):
+def likely_roles(scorer, champs):
+    """The likeliest roles of one unfinished team on its own: champion per role, -1 = open. Unlike roles_so_far it
+    ignores the enemy, so a pick can't make the other team's flex champions jump to another lane."""
+    c = np.array(champs, int)
+    P = PERMS_K[len(c)]
+    team = np.full((len(P), 5), -1)
+    np.put_along_axis(team, P, np.broadcast_to(c, P.shape), 1)
+    bot, sup = team[:, 3], team[:, 4]
+    return team[(scorer.search_value[c, P].sum(1) + np.where((bot >= 0) & (sup >= 0), scorer.duo[bot, sup], 0)).argmax()]
+
+
+def role_gains(scorer, roles, side):
     """(champion, role): what each champion adds to `side` as its next pick, in the roles still open (else -inf):
-    strength + edge over the enemy already in that lane + duo with a partner already picked. While the lane is open,
-    minus EXPOSED x what the enemy gains by answering it with the best counter instead of just its best champion.
+    strength + edge over the enemy already in that lane + duo with a partner already picked.
     Flex picks keep their likeliest role here; the endgame solver settles them."""
     own, enemy = roles[side], roles["red" if side == "blue" else "blue"]
     out = np.full((len(scorer.names), 5), -np.inf)
     for r in np.flatnonzero(own < 0):
         v = scorer.search_value[:, r].copy()
-        answers = np.flatnonzero(avail & scorer.eligible[:, r])
         if enemy[r] >= 0:
             v += scorer.lane[r][:, enemy[r]]
-        elif len(answers):
-            a = scorer.value[answers, r]
-            v -= EXPOSED * ((a + scorer.lane[r][answers].T).max(1) - a.max())
         if r == 3 and own[4] >= 0:
             v += scorer.duo[:, own[4]]
         if r == 4 and own[3] >= 0:
@@ -133,9 +140,9 @@ def role_gains(scorer, roles, side, avail):
     return out
 
 
-def gains(scorer, roles, side, avail):
+def gains(scorer, roles, side):
     """Each champion's best role_gains."""
-    return role_gains(scorer, roles, side, avail).max(1)
+    return role_gains(scorer, roles, side).max(1)
 
 
 def pool(scorer, d, n=POOL, counters=COUNTERS, replies=REPLIES, duos=DUOS):
@@ -173,9 +180,9 @@ class Phase2:
     """Everything after the first six picks: the phase-2 bans S F S F, then the endgame S F F S. Bans don't change
     the picks, so every endgame reads one table over the pool: S's pair of last picks against F's pair, both teams'
     roles settled together. A set of available champions is a bitmask over the pool. Values here are S's logit
-    without the side term. margin: ignore role assignments this far (logits) below a team's best one."""
+    without the side term."""
 
-    def __init__(self, scorer, st, pool_size={}, margin=np.inf):
+    def __init__(self, scorer, st, pool_size={}):
         d = st.draft()
         self.st, self.U = st, pool(scorer, d, **pool_size)
         m = self.m = len(self.U)
@@ -183,10 +190,6 @@ class Phase2:
         self.sign, self.side = (1 if S == "blue" else -1), scorer.side
         self.fg = np.array(list(itertools.combinations(range(m), 2)))
         teams = [lineups(scorer, d.picks[s], self.U[self.fg]) for s in (S, F)]
-        for x in teams:
-            best = np.maximum.reduceat(x.value, x.starts())
-            keep = x.value >= best[x.team] - margin
-            x.champs, x.value, x.team = x.champs[keep], x.value[keep], x.team[keep]
         q = settled(scorer, *teams)
         f, g = self.fg.T
         T = self.T = np.full((m, m, len(self.fg)), -np.inf, np.float32)  # S's first pick x, its last pick y, F's pair
@@ -286,12 +289,6 @@ def phase2_moves(scorer, st, pool_size={}):
     return np.r_[PASS, p.U], p.logit(np.array(v))
 
 
-def endgame_value(scorer, st):
-    """Blue win logit of a state with 3 picks per team as if the bans were done, over a small pool (phase-1 leaves)."""
-    p = Phase2(scorer, st, LEAF_POOL, LEAF_MARGIN)
-    return p.logit(p.end_value(p.full))
-
-
 def denial(g):
     """How much a team loses if each champion disappears: best minus second-best for its best champion, else 0."""
     out = np.zeros(len(g))
@@ -305,7 +302,7 @@ def greedy_move(scorer, picks, side, kind, avail):
     """The greedy choice: picks take own value + denial of the opponent's best; bans take the opponent's
     denial minus our own (don't ban what we'd lose ourselves)."""
     roles = roles_so_far(scorer, picks)
-    gT, gO = (np.where(avail, gains(scorer, roles, s, avail), -np.inf) for s in (side, "red" if side == "blue" else "blue"))
+    gT, gO = (np.where(avail, gains(scorer, roles, s), -np.inf) for s in (side, "red" if side == "blue" else "blue"))
     if kind == "pick":
         score = gT + denial(gO)
     else:  # ties (e.g. both teams empty, so both want the same champion) go to the opponent's most valuable
@@ -313,25 +310,44 @@ def greedy_move(scorer, picks, side, kind, avail):
     return np.where(avail, score, -np.inf)
 
 
-def rollout(scorer, st):
-    """Play greedily up to the endgame (phase-2 bans done), so the exact endgame can value the state."""
-    avail = np.ones(len(scorer.names), bool)
-    avail[list(st.gone() | set(st.picks["blue"]) | set(st.picks["red"]))] = False
-    picks, bans = {s: list(v) for s, v in st.picks.items()}, list(st.bans)
-    for step in range(st.step, ENDGAME_START):
-        letter, kind = ORDER[step]
-        side = st.team(letter)
-        c = int(np.argmax(greedy_move(scorer, picks, side, kind, avail)))
-        (picks[side] if kind == "pick" else bans).append(c)
-        avail[c] = False
-    return State(st.first, picks, bans, st.locked)
+def position_value(scorer, st):
+    """Blue win logit of a phase-1 state, judged directly instead of played out. For each team: its picks' ratings, lanes
+    and duo, plus for every open role the mean of the PAR best champions left, counting the lane and duo already known.
+    Then the coming phase-1 picks in draft order, each worth what it gains over that mean, which is what makes first
+    pick and the bans matter. The enemy's open roles know your picks, so an easily countered pick costs you."""
+    avail = np.zeros(len(scorer.names), bool)
+    avail[st.draft().available(len(scorer.names))] = True
+    roles = {s: likely_roles(scorer, st.picks[s]) for s in ("blue", "red")}
+    z, gain = scorer.side, {}
+    for side, sign in (("blue", 1), ("red", -1)):
+        own = roles[side]
+        filled, opened = np.flatnonzero(own >= 0), np.flatnonzero(own < 0)
+        z += sign * scorer.search_value[own[filled], filled].sum()
+        if own[3] >= 0 and own[4] >= 0:
+            z += sign * scorer.duo[own[3], own[4]]
+        g = gain[side] = role_gains(scorer, roles, side)
+        g[~avail] = -np.inf
+        par = -np.partition(-g[:, opened], PAR - 1, axis=0)[:PAR].mean(0)
+        z += sign * par.sum()
+        g[:, opened] -= par
+    for r in range(5):
+        if roles["blue"][r] >= 0 and roles["red"][r] >= 0:
+            z += scorer.lane[r][roles["blue"][r], roles["red"][r]]
+    for letter, kind in ORDER[st.step:PHASE2_BANS]:
+        if kind == "pick":
+            side = st.team(letter)
+            c, r = np.unravel_index(gain[side].argmax(), gain[side].shape)
+            z += gain[side][c, r] * (1 if side == "blue" else -1)
+            gain[side][:, r] = -np.inf
+            gain["blue"][c] = gain["red"][c] = -np.inf
+    return float(z)
 
 
 def shallow(scorer, st, depth, width, alpha=-np.inf, beta=np.inf):
-    """Depth-limited alpha-beta over the `width` best greedy candidates per move (plus PASS at bans); leaves
-    valued by a greedy rollout to the endgame and the exact endgame. Blue win logit."""
-    if depth == 0:
-        return endgame_value(scorer, rollout(scorer, st))
+    """Alpha-beta `depth` moves deep within phase 1, over the `width` best greedy candidates per move (plus PASS at
+    bans), then position_value. Blue win logit."""
+    if depth == 0 or st.step >= PHASE2_BANS:
+        return position_value(scorer, st)
     side, kind = st.to_move()
     blue = side == "blue"
     best = -np.inf if blue else np.inf
@@ -351,7 +367,7 @@ def shallow_candidates(scorer, st, width):
     avail = np.zeros(len(scorer.names), bool)
     avail[st.draft().available(len(scorer.names))] = True
     if kind == "ban":  # worth considering: what the opponent would most like to have (the greedy ban only scores its best)
-        score = gains(scorer, roles_so_far(scorer, st.picks), "red" if side == "blue" else "blue", avail)
+        score = gains(scorer, roles_so_far(scorer, st.picks), "red" if side == "blue" else "blue")
         score[~avail] = -np.inf
     else:
         score = greedy_move(scorer, st.picks, side, kind, avail)
@@ -386,7 +402,7 @@ def recommend(scorer, st, top=5):
     order = np.argsort(-p, kind="stable")
     avail = np.zeros(len(scorer.names), bool)
     avail[st.draft().available(len(scorer.names))] = True
-    fills = role_gains(scorer, roles_so_far(scorer, st.picks), side if kind == "pick" else "red" if side == "blue" else "blue", avail)
+    fills = role_gains(scorer, roles_so_far(scorer, st.picks), side if kind == "pick" else "red" if side == "blue" else "blue")
     rows = []
     for rank, i in enumerate(order[:top]):
         c = int(moves[i])
@@ -414,17 +430,21 @@ def game_state(scorer, row, locks, step):
     return st
 
 
+def full_draft(games):
+    """Which games can be replayed: first-pick side and all ten picks known."""
+    picks = games[[f"{s}_pick{i}" for s in ("blue", "red") for i in range(1, 6)]]
+    return games.first_pick_side.notna().to_numpy() & picks.notna().all(axis=1).to_numpy()
+
+
 def sample_games(games, n, seed=0):
     from draft_analysis.ratings.baseline import in_test
 
-    rows = np.where(in_test(games) & games.first_pick_side.notna().to_numpy()
-                    & games[[f"{s}_pick{i}" for s in ("blue", "red") for i in range(1, 6)]].notna().all(axis=1).to_numpy())[0]
+    rows = np.where(in_test(games) & full_draft(games))[0]
     return np.random.default_rng(seed).choice(rows, n, replace=False)
 
 
-def calibrate(n=20, settings=((1, 6), (2, 6), (3, 6))):
-    """At phase-2 first bans, where the exact answer exists: how good is the shallow search's choice
-    (regret under exact values, in win-probability points) and its value of the state, per (depth, width)."""
+def calibrate(n=40):
+    """At the first phase-2 ban of real drafts, where the near-exact answer exists: how far off is position_value?"""
     from draft_analysis.model.champions import fearless_locks
     from draft_analysis.paths import PROCESSED_DIR
     from draft_analysis.engine.strength_table import load_table
@@ -432,30 +452,16 @@ def calibrate(n=20, settings=((1, 6), (2, 6), (3, 6))):
     games = pd.read_parquet(PROCESSED_DIR / "games.parquet")
     locks = fearless_locks(games)
     month = games.date.dt.strftime("%Y-%m-01").to_numpy()
-    res = []
+    p = []
     for g in sample_games(games, n, seed=1):
-        row = games.iloc[g]
-        sc = Scorer(*load_table(month[g], row.patch, games, pairs=True))
-        st = game_state(sc, row, locks[g], PHASE2_BANS)
-        side = st.to_move()[0]
-        moves, z = phase2_moves(sc, st)
-        exact_p = dict(zip(moves.tolist(), win_prob(z, side)))
-        best = max(exact_p.values())
-        roll = win_prob(endgame_value(sc, rollout(sc, st)), side)
-        res.append({"setting": "rollout only", "regret": np.nan, "top1": np.nan, "value_err": 100 * (roll - best), "s": 0.0})
-        for depth, width in settings:
-            t = time.time()
-            m2, z2 = shallow_moves(sc, st, depth, width)
-            p2 = win_prob(z2, side)
-            c = int(m2[np.argmax(p2)])
-            got = exact_p.get(c, exact_p[PASS])
-            res.append({"setting": f"depth {depth}, width {width}", "regret": 100 * (best - got), "top1": got >= best - 1e-12,
-                        "value_err": 100 * (p2.max() - best), "s": time.time() - t})
-        print(f"{row.date:%Y-%m-%d} {row.league}: exact best {100 * best:.1f}%; "
-              + "; ".join(f"{r['setting']} regret {r['regret']:.2f}" for r in res[-len(settings):]), flush=True)
-    r = pd.DataFrame(res)
-    print(r.groupby("setting").agg(regret_pts=("regret", "mean"), top1=("top1", "mean"), value_err_pts=("value_err", "mean"),
-                                   value_abs_err_pts=("value_err", lambda x: x.abs().mean()), seconds=("s", "mean")).round(3).to_string())
+        sc = Scorer(*load_table(month[g], games.patch.iat[g], games, pairs=True))
+        st = game_state(sc, games.iloc[g], locks[g], PHASE2_BANS)
+        p2 = Phase2(sc, st)
+        z = p2.logit(p2.value(p2.full, st.step, p2.end_value(p2.full)))
+        p.append((100 * win_prob(position_value(sc, st), "blue"), 100 * win_prob(z, "blue")))
+    guess, near_exact = np.array(p).T
+    print(f"{n} real drafts at the first phase-2 ban, blue win%: position_value is off by "
+          f"{np.abs(guess - near_exact).mean():.1f} points on average (bias {(guess - near_exact).mean():+.1f})")
 
 
 def check(n=20, wide=False):
@@ -549,15 +555,28 @@ def validate(n=240, procs=8):
     return res
 
 
-def example(index=-1, top=3):
-    """Walk one real game's draft (default: the last game in the data): at every decision, the search's top moves
-    next to what was played. The endgame decisions use the endgame solver."""
+def example_row(games, index=None):
+    """The row to replay: `index`, or the last full draft before TEST_END. Games from TEST_END on are the next test
+    set, so they're refused even when asked for."""
+    from draft_analysis.ratings.baseline import TEST_END
+
+    rows = np.where((games.date < TEST_END).to_numpy() & full_draft(games))[0]
+    if index is None:
+        return int(rows[-1])
+    if index not in rows:
+        raise SystemExit(f"row {index} can't be replayed: it needs a full pick order and a date before {TEST_END} (later games are reserved)")
+    return index
+
+
+def example(index=None, top=3):
+    """Walk one real game's draft (default: see example_row): at every decision, the search's top moves next to what
+    was played. The endgame decisions use the endgame solver."""
     from draft_analysis.model.champions import fearless_locks
     from draft_analysis.paths import PROCESSED_DIR
     from draft_analysis.engine.strength_table import load_table
 
     games = pd.read_parquet(PROCESSED_DIR / "games.parquet")
-    g = index % len(games)
+    g = example_row(games, index)
     row = games.iloc[g]
     sc = Scorer(*load_table(row.date.strftime("%Y-%m-01"), row.patch, games, pairs=True))
     locks = fearless_locks(games)[g]
@@ -616,7 +635,8 @@ def main():
     rec.add_argument("--top", type=int, default=8)
     for name in ("check", "calibrate", "validate", "example"):
         c = sub.add_parser(name)
-        c.add_argument("-n", type=int, default=20 if name != "example" else -1, help="games (example: row index, -1 = last)")
+        c.add_argument("-n", type=int, default=20 if name != "example" else None,
+                       help="row of games.parquet (default: the last full draft before the reserved test games)" if name == "example" else "games")
         c.add_argument("--wide", action="store_true", help="check: also solve with 3 more candidates per team and role")
     args = parser.parse_args()
     if args.mode == "check":
