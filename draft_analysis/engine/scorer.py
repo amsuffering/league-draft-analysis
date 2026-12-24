@@ -33,12 +33,14 @@ PERMS = np.array(list(itertools.permutations(range(5))))  # PERMS[p, r] = which 
 PENALTY = 10.0
 KAPPA, MIN_COVERAGE, MIN_SHARE = 0.0, 5.0, 0.05
 LOW_DATA = 100.0  # display only: below this coverage a win rate is uncertain by 5+ points, so the CLIs say "low: maybe"
+RARE_LATELY = 0.03  # display only: picked in fewer of the last 90 days' pro games, the CLIs say "rare lately" (strength_table.recent_share)
 SCALE = (1.13, 0.75)  # (below 0, above 0) multipliers on table strength, learned on 2024-25 (next_patch.py --period tune)
 
 
-def data_label(coverage):
-    """The sd barely separates rare champion-roles from common ones (0.12 vs 0.08), so say it in words."""
-    return "low: maybe" if coverage < LOW_DATA else ""
+def data_label(coverage, recent):
+    """The sd barely separates rare champion-roles from common ones (0.12 vs 0.08), so say it in words. Coverage
+    counts older pro games too, so champions pros have dropped since get their own label."""
+    return ", ".join(text for text, on in (("low: maybe", coverage < LOW_DATA), ("rare lately", recent < RARE_LATELY)) if on)
 
 
 def norm(name):
@@ -52,6 +54,7 @@ class Scorer:
         self.ix = {norm(c): i for i, c in enumerate(self.names)}
         get = lambda col: t[col][ROLES].to_numpy(float)
         self.strength, self.sd, self.coverage, self.games = get("strength"), get("sd"), get("coverage"), get("games")
+        self.recent = get("recent") if "recent" in table else np.ones_like(self.coverage)  # only labels use it
         self.side = side
         self.kappa = kappa
         self.value = np.where(self.strength > 0, scale[1], scale[0]) * self.strength - kappa * self.sd

@@ -150,6 +150,17 @@ def build_table(games, cs, strength, p_train, n_train, patch, offrole_w, end):
     return t.drop(columns="champ_role")
 
 
+def recent_share(games, names, end, days=90):
+    """champions x 5: share of the pro games in the `days` before `end` where the champion was picked in that role,
+    out of the games where it wasn't banned. Shows which strong ratings rest on games from before pros dropped the champion."""
+    end = pd.Timestamp(end)
+    g = games[(games.date < end) & (games.date >= end - pd.Timedelta(days=days))]
+    count = lambda cols: g[cols].stack().value_counts().reindex(names, fill_value=0).to_numpy(float)
+    bans = count([f"{s}_ban{i}" for s in ("blue", "red") for i in range(1, 6)])
+    picks = np.stack([count([f"{s}_{r}_champion" for s in ("blue", "red")]) for r in ROLES], 1)
+    return picks / np.maximum(len(g) - bans, 1)[:, None]
+
+
 _CACHE = {}
 
 
@@ -173,14 +184,15 @@ def load_table(cut=None, patch=None, games=None, pairs=False):
     path = STRENGTH_DIR / f"table_{cut or 'all'}_{patch}{'_pairs' if pairs else ''}.parquet"
     strength, side, p_train, n_train, offrole_w = load_fit(cut, pairs)
     extra = (load_pairs(cut),) if pairs else ()
+    end = cut or games.date.max() + pd.Timedelta(days=1)
     if path.exists():
-        return pd.read_parquet(path), side, *extra
+        t = pd.read_parquet(path)
+        return t.assign(recent=recent_share(games, t.champion[::5], end).ravel()), side, *extra
     if "cs" not in _CACHE:
         _CACHE["cs"] = ChampionStates(games, reworks=False)
-    end = cut or games.date.max() + pd.Timedelta(days=1)
     t = build_table(games, _CACHE["cs"], strength, p_train, n_train, patch, offrole_w, end)
     t.to_parquet(path)
-    return t, side, *extra
+    return t.assign(recent=recent_share(games, t.champion[::5], end).ravel()), side, *extra
 
 
 def data_note(cut=None, patch=None, pairs=False):

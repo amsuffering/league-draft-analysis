@@ -6,7 +6,9 @@ import pytest
 
 from draft_analysis import paths
 from draft_analysis.data.ingest import ROLES
+from draft_analysis.engine.scorer import data_label
 from draft_analysis.engine.search import ORDER
+from draft_analysis.engine.strength_table import recent_share
 from draft_analysis.model.champions import PICK_POSITION
 from draft_analysis.paths import PROCESSED_DIR
 from draft_analysis.ratings.baseline import in_test
@@ -87,3 +89,20 @@ def test_caches_follow_the_data(tmp_path, monkeypatch):
         seen.append(paths.versioned("strength"))
     assert len(set(seen)) == 3
     assert paths.versioned("strength") == seen[-1]
+
+
+def test_data_label():
+    label = lambda coverage, recent: data_label(np.float64(coverage), np.float64(recent))
+    assert [label(500, 0.2), label(50, 0.2), label(500, 0.01), label(50, 0.01)] == ["", "low: maybe", "rare lately", "low: maybe, rare lately"]
+
+
+def test_recent_share_skips_old_games_and_bans(games):
+    """The "rare lately" label: picks in the role over the last 90 days' games where the champion wasn't banned."""
+    end = games.date.max() + pd.Timedelta(days=1)
+    g = games[games.date >= end - pd.Timedelta(days=90)]
+    c = g.blue_mid_champion.mode()[0]
+    banned = (g[[f"{s}_ban{i}" for s in ("blue", "red") for i in range(1, 6)]] == c).any(axis=1)
+    mid = (g.blue_mid_champion == c) | (g.red_mid_champion == c)
+    share = recent_share(games, pd.Index([c, "Not A Champion"]), end)
+    assert share[0, 2] == pytest.approx(mid.sum() / (~banned).sum())
+    assert (share[1] == 0).all()

@@ -36,7 +36,7 @@ import pandas as pd
 from draft_analysis.model.champions import fearless_locks, patch_order
 from draft_analysis.data.ingest import ROLES
 from draft_analysis.paths import PROCESSED_DIR, versioned
-from draft_analysis.engine.scorer import KAPPA, LOW_DATA, PENALTY, PERMS, SCALE, Scorer, data_label
+from draft_analysis.engine.scorer import KAPPA, LOW_DATA, PENALTY, PERMS, RARE_LATELY, SCALE, Scorer, data_label
 from draft_analysis.engine.strength_table import data_note, fit, fit_path, load_table
 
 ENDGAME = "SFFS"
@@ -341,7 +341,7 @@ def recommend(scorer, draft, top=5, maybes=0):
         cont = " → ".join(f"{s} {scorer.names[c]}" for s, c in zip(seq[1:], line[1:]))
         rows[rank + 1] = ({"pick": scorer.names[root[i]], "role": ROLES[role], "win%": 100 * p[i],
                      "drop": 100 * (p[i] - p[order[rank + 1]]) if rank + 1 < len(order) else np.nan,
-                     "coverage": scorer.coverage[root[i], role], "data": data_label(scorer.coverage[root[i], role]),
+                     "coverage": scorer.coverage[root[i], role], "data": data_label(scorer.coverage[root[i], role], scorer.recent[root[i], role]),
                      "strength": scorer.strength[root[i], role], "sd": scorer.sd[root[i], role], **matchup, "then": cont})
     return side, pd.DataFrame.from_dict(rows, orient="index")
 
@@ -602,13 +602,14 @@ def main():
         return
     if seq is None or (len(bans) < 10 and not args.bans_done):
         print(f"Before the endgame ({len(picks['blue'])} + {len(picks['red'])} picks, {len(bans)} bans): "
-              "search over earlier phases isn't built yet, so only the picks so far are scored above.")
+              "use search recommend; only the picks so far are scored above.")
         return
     on_clock, table = recommend(sc, d, args.top, maybes=3)
     print(f"\n{on_clock} to pick ({ENDGAME[4 - len(seq)]}{len(picks[on_clock]) + 1}), "
           f"patch {args.patch or 'latest'}, kappa {args.kappa}. win% = {on_clock}'s win probability under best play by both "
           "teams (side + draft, equal teams, champion values strength - kappa x sd); coverage = recency-weighted pro games "
-          f"of that champion-role, under {LOW_DATA:.0f} = low: maybe good, the data can't say; sd = uncertainty of its "
+          f"of that champion-role, under {LOW_DATA:.0f} = low: maybe good, the data can't say; "
+          f"rare lately = picked in that role in under {RARE_LATELY:.0%} of the last 90 days' pro games where it wasn't banned; sd = uncertainty of its "
           "strength (0.04 is ~1 win% point); matchup = its lane edge (and bot-sup duo) if the draft ends as in "
           "then = best continuation.")
     print(table[:args.top].round(3).to_string())

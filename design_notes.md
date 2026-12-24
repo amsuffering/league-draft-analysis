@@ -39,6 +39,7 @@ Thresholds and defaults here are working choices, not findings. Most were set by
 | role eligibility: also ≥ 5% of the champion's own pro games (`MIN_SHARE`) | added 2026-12-22: with coverage alone, weak champions escape to a role with ~20 games in it | Real teams given the roles they really played, 2025 / 2026: 78.4 / 77.1% without it, 89.6 / 93.3% at 5%, 91.5 / 92.9% at 10%. It forbids a role really played for 5.8 / 4.2% of teams (10%: 9.0 / 8.4%) | **5%** | a real flex pick is missing from recommendations |
 | `search.EXPOSED` = 0.5: share of the enemy's best counter charged to an early pick | judgment, 2026-12-22 | Self-play, not real results: 0.5 beats 0 by 2.1 ± 0.9 points for greedy play; 0.5 vs 1 unclear | **0.5** | phase-1 search changes, or safe blind picks look over- or underrated |
 | "low: maybe" label under 100 recency-weighted pro games (`LOW_DATA`) | Arvind's idea; the number is judgment (100 games pin a win rate to about ±5 points) | Display only, changes no value or ranking | keep | too many or too few picks carry it (27% of top endgame picks do) |
+| "rare lately" label: picked in the role in under 3% of the last 90 days' pro games where it wasn't banned (`RARE_LATELY`) | added 2026-12-23; both numbers are judgment | Display only, changes no value or ranking. High ratings of such champions are unproven: they deliver 1.41 [−0.64, 3.40] of what they say (996 picks in 2026) | keep | a rare-champion check on more games settles it, or the label shows up on real meta picks |
 | ≥ 0.0005 gain on 2024–25 before spending 2026 | judgment | Decide on one year, check on the other, 2,964 setting pairs: 83% of accepted gains hold up, 323 real ones missed. "Interval excludes 0": 86%, 486 missed. "Any gain": 72%, 154 missed | keep | gains being tested are typically smaller than this |
 | ~1,600 master+ SoloQ games per pick before the next try | noise estimate | No threshold: the smoothed weight grows gradually, +0.17/+0.34 at ~290 effective games, +0.24/+0.36 at ~575, +0.38/+0.46 at 1,161, +0.51 at 2,326 | **dropped** | – |
 | `champions.NEW_CHAMPION`: under 3 recency-weighted pro picks counts as a new champion | judgment | Untested. It's a cliff: in the 2026-12-22 ingest Janna sup and Heimerdinger slipped from ~3.3 to ~2.9 picks with no new games, and lost 0.042 logits (~1 point) at once | keep, untested | next time the off-role term is touched: compare with a gradual version |
@@ -414,7 +415,24 @@ Power is low: if any one tool setting were exactly right, the expected gain over
     | 40 moves instead of 20; two moves ahead instead of one | −0.7 ± 1.0; +0.4 ± 1.0 | 13; 12 |
 
     So the simplest version stays. This measures search quality by the model's own values, not results of real games.
-  - Not done: `validate` and `calibrate` rerun with matchups (pros' moves against the search; needs the missing monthly pair fits), and a measure of how noisy phase-1 values are now.
+  - **Pros' real moves against the search, with matchups (2026-12-23; random 2026 games, monthly fits; `validate`'s logic, run in parts).** 112 games for phase 1, 41 for phase-2 bans; one pick that only fits a forbidden role left out. Regret in win% points by the model's own values [95%, by game].
+
+    | phase | top 1 | top 5 | median rank | mean regret |
+    |---|---|---|---|---|
+    | phase-1 bans | 8% | 43% | 6 | 1.42 [1.30, 1.52] |
+    | phase-1 picks | 2.5% | 12% | 20 (of 21) | 4.42 [4.21, 4.62] |
+    | phase-2 bans | 6% | 80% | 4 | 0.50 [0.43, 0.58] |
+
+    - Regrets are higher than the additive version's (0.47/3.24/0.29). Not a like-for-like comparison: other games, and matchups widen the values.
+    - The top suggestion is far less popular than what pros do: picked or banned in 15% of the patch's games for picks (pros' own picks 36%). Most suggested first-phase picks: Poppy 14%, Ashe 13%, Dr. Mundo 7%, Xayah 6%, Akali 5%, Blitzcrank 4%.
+    - **Does a high rating deliver?** All eligible 2026 picks, value as the tool uses it, rating diff + side as offset, bootstrap by series (1 = as rated, 0 = worthless): rated +0.05 or more 0.90 [0.39, 1.33] when picked in 3%+ of the previous 90 days' games (15,131 picks), 1.41 [−0.64, 3.40] when rarer (996 picks). So the tier list holds up overall and is **unproven for champions pros have mostly dropped**. Those are 39% of the top first-phase pick suggestions and 55% of the phase-2 ban ones. Champion strengths only, no matchups; when pros do pick a rare champion it's probably in a spot that suits it.
+    - The low-data label doesn't catch these: it counts pro games from any patch (fading over ~14 patches), so Blitzcrank has plenty. Hence the "rare lately" label: 36% of the top first-phase pick suggestions, 29% of the ban ones, 55% of the phase-2 bans.
+    - **Does pick order explain the disagreement (Arvind)? Not for the picks pros love, maybe for some the search loves.** Refit on all games with the two pick-order terms from 2026-11-27 (per role; per champion, prior sd 0.06): no strength moves more than 0.023 logits (~0.6 points).
+      - Result above the rating expectation since 2024, in win% points, picked before / after the lane opponent: Ryze mid −1.8 / −3.4, Lulu −2.7 / −3.5, Jhin −2.0 / −3.2, Azir −3.5 / −2.6, Pantheon jng −2.9 / −2.2. They underperform even with the counterpick.
+      - Ashe bot +3.6 / +2.8 is fine early. Blitzcrank (+9.1 / +2.7) and Akali top (+12.0 / +7.5) do well both ways, but with only 130 and 35 blind picks. The per-champion term reads both as better late (blind 0.07 vs 0.16 and 0.15 late), so their early ratings are the shakiest.
+      - The strengths don't know pick order. The search does: seat order, answers, and `EXPOSED` for early picks.
+    - Speed: about 0.5 games/s for phase 1 whatever the number of processes (memory-bound, 4–8 is enough); phase-2 bans take 5 s per game at the median, 105 s at worst.
+  - Not done: `calibrate` rerun with matchups, a measure of how noisy phase-1 values are now, regret vs outcome for phase 1 (~100 games are far too few).
 - **Whole-draft recommendations** for whoever is on the clock. Values are minimax under the draft model: blue win logit, side + draft, equal teams, strength − κ·sd. `search recommend` takes each team's bans and picks so far in their own order ("none" = no ban) and replays the draft order from first-pick side.
   - Endgame: `endgame.minimax`, exact.
   - Phase-2 bans: exact.
