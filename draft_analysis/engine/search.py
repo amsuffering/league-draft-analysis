@@ -4,25 +4,23 @@ Full order relative to the first-pick team F and the other team S (rebuilt from 
 bans F S F S F S, picks F S S F F S, bans S F S F, picks S F F S. Values are minimax under the draft model,
 blue win logit (side + draft, equal teams), as in endgame.py.
 
-Phase-2 bans (S F S F, then the endgame) are solved exactly. With additive champion values only the top champions
-per (team, role it can still fill) can matter: with n removals (bans + picks) left, a champion outside the top n
-for every such (team, role) always has a better one left when anyone picks, so banning it equals not banning
-(PASS) and nobody ever picks it. Search: alpha-beta (prunes lines that can't change the result) over those
-candidates plus PASS, with the leaves solved by endgame.exact on its own exact pool (top 4 per team and role).
+Lane counters and bot-sup duos count in every phase, so the two teams' values depend on each other.
 
-Phase 1 (bans and picks 1-6) is too deep to solve exactly. shallow() runs alpha-beta DEPTH moves ahead over the
-WIDTH best candidates by a greedy score (picks: own value + denial of the opponent's best; bans: the opponent's
-denial minus our own, ties to the opponent's most valuable; candidate bans are ordered by value to the opponent),
-and values the leaves by playing greedily to the endgame and solving that exactly. The ROOT best-scoring moves are
-searched at the root. Calibrated where the exact answer exists (phase-2 first bans, real 2026 states): the choice
-gives up ~0.1-0.2 win-probability points vs the exact best, and states are valued within ~0.3-0.6 points. In
-phase 1 the rollouts are longer, and state values move ~0.8 points between depths 1 and 3, so differences
-smaller than that between phase-1 moves are noise.
+Phase-2 bans (S F S F) are searched to the end of the draft over a pool of ~40 champions (pool()): those strong for a
+team as it stands, counters to what the enemy may still pick, and strong bot-sup pairs. All endgames after these bans
+share one table, and a ban is only tried if it hits the other team's winning plan (Phase2.holds), which loses nothing.
+tests/test_search.py checks it against brute force. The pool is the only approximation: a much wider one changed 40
+real states by 0.06 win% points on average, 0.6 at most.
+
+Phase 1 (bans and picks 1-6) is too deep for that. shallow() tries the ROOT best moves by a greedy score (picks: own
+value + denial of the opponent's best; bans: the opponent's denial minus our own), plays each on greedily to the
+endgame and values that over a smaller pool. Value includes the lane and duo with picks already made, and an early
+pick is charged for how well it can be countered (EXPOSED). These values are rough: small differences are noise.
 
 Usage:
     python -m draft_analysis.engine.search recommend --first-pick red --blue-bans "A,B,C" --red-bans "D,E,F" \
         --blue-picks "G" --red-picks "H,I" [--fearless "..."] [--patch 16.20]   # team orders; "none" = no ban
-    python -m draft_analysis.engine.search check [--wide]   # phase-2 pruning vs wider candidate sets
+    python -m draft_analysis.engine.search check [--wide]   # phase-2 bans: the pool vs a wider one
     python -m draft_analysis.engine.search calibrate        # shallow search vs exact at phase-2 states
     python -m draft_analysis.engine.search validate -n 240  # pros' bans and early picks vs the search, ~4 min
     python -m draft_analysis.engine.search example [-n ROW]  # one real draft, decision by decision (default: last game)
@@ -35,15 +33,23 @@ from dataclasses import dataclass, field
 import numpy as np
 import pandas as pd
 
-from draft_analysis.engine.endgame import Draft, candidates, exact, minimax, open_roles, win_prob
+from draft_analysis.engine.endgame import Draft, final_roles, lineups, open_roles, settled, solve, win_prob
+from draft_analysis.engine.endgame import recommend as endgame_recommend
 from draft_analysis.data.ingest import ROLES
-from draft_analysis.engine.scorer import KAPPA, LOW_DATA, Scorer, data_label
+from draft_analysis.engine.scorer import KAPPA, LOW_DATA, PENALTY, Scorer, data_label
 
 ORDER = ([("F", "ban"), ("S", "ban")] * 3 + [("F", "pick"), ("S", "pick"), ("S", "pick"), ("F", "pick"), ("F", "pick"), ("S", "pick")]
          + [("S", "ban"), ("F", "ban")] * 2 + [("S", "pick"), ("F", "pick"), ("F", "pick"), ("S", "pick")])
 PHASE2_BANS, ENDGAME_START = 12, 16  # positions in ORDER
 PASS = -1  # a ban that removes nothing that matters (or a missed ban)
-DEPTH, WIDTH, ROOT = 2, 6, 20  # phase-1 search (depth 2 calibrated best; see calibrate)
+DEPTH, WIDTH, ROOT = 1, 6, 20  # phase-1 search: deeper or wider was no better in self-play (design_notes.md)
+POOL, COUNTERS, REPLIES, DUOS = 6, 14, 2, 10  # champions considered from the phase-2 bans on (see pool and check)
+LEAF_POOL, LEAF_MARGIN = dict(n=4, counters=8, replies=1, duos=6), 0.05  # smaller and faster, for valuing phase-1 leaves
+WIDE_POOL = dict(n=12, counters=16, replies=3, duos=25)
+EXPOSED = 0.5  # how much of the enemy's best counter an early pick is charged (see gains)
+GRID = 0.002  # phase-2 values are found to this many logits (0.05 win% points)
+KEEP = 10  # Phase2: speed only
+PERMS_K = {k: np.array(list(itertools.permutations(range(5), k)), int).reshape(-1 if k else 1, k) for k in range(6)}
 
 
 @dataclass
@@ -82,115 +88,208 @@ class State:
         return State(self.first, {**self.picks, side: self.picks[side] + [champ]}, self.bans, self.locked)
 
 
-def endgame_value(scorer, st):
-    """Blue win logit of a state at the start of the endgame (phase-2 bans done), under best play."""
-    d = st.draft()
-    avail = d.available(len(scorer.names))
-    _, z = exact(scorer, d, candidates(scorer, d, avail, ["blue", "red"]))
-    return z.max() if d.team("S") == "blue" else z.min()
+def roles_so_far(scorer, picks):
+    """The likeliest roles of two unfinished teams: {side: champion per role, -1 = open}. Red answers blue, but who
+    settles first hardly matters (endgame.settled)."""
+    ways = {}
+    for side in ("blue", "red"):
+        c = np.array(picks[side], int)
+        P = PERMS_K[len(c)]
+        v = scorer.search_value[c, P].sum(1)
+        P, v = P[v > v.max() - PENALTY / 2], v[v > v.max() - PENALTY / 2]
+        team = np.full((len(P), 5), -1)
+        np.put_along_axis(team, P, np.broadcast_to(c, P.shape), 1)
+        bot, sup = team[:, 3], team[:, 4]
+        ways[side] = team, v + np.where((bot >= 0) & (sup >= 0), scorer.duo[bot, sup], 0)
+    (B, vb), (R, vr) = ways["blue"], ways["red"]
+    q = vb[:, None] - vr[None]
+    for r in range(5):
+        b, e = B[:, None, r], R[None, :, r]
+        q = q + np.where((b >= 0) & (e >= 0), scorer.lane[r][b, e], 0)
+    i = q.min(1).argmax()
+    return {"blue": B[i], "red": R[q[i].argmin()]}
+
+
+def role_gains(scorer, roles, side, avail):
+    """(champion, role): what each champion adds to `side` as its next pick, in the roles still open (else -inf):
+    strength + edge over the enemy already in that lane + duo with a partner already picked. While the lane is open,
+    minus EXPOSED x what the enemy gains by answering it with the best counter instead of just its best champion.
+    Flex picks keep their likeliest role here; the endgame solver settles them."""
+    own, enemy = roles[side], roles["red" if side == "blue" else "blue"]
+    out = np.full((len(scorer.names), 5), -np.inf)
+    for r in np.flatnonzero(own < 0):
+        v = scorer.search_value[:, r].copy()
+        answers = np.flatnonzero(avail & scorer.eligible[:, r])
+        if enemy[r] >= 0:
+            v += scorer.lane[r][:, enemy[r]]
+        elif len(answers):
+            a = scorer.value[answers, r]
+            v -= EXPOSED * ((a + scorer.lane[r][answers].T).max(1) - a.max())
+        if r == 3 and own[4] >= 0:
+            v += scorer.duo[:, own[4]]
+        if r == 4 and own[3] >= 0:
+            v += scorer.duo[own[3]]
+        out[:, r] = v
+    return out
+
+
+def gains(scorer, roles, side, avail):
+    """Each champion's best role_gains."""
+    return role_gains(scorer, roles, side, avail).max(1)
+
+
+def pool(scorer, d, n=POOL, counters=COUNTERS, replies=REPLIES, duos=DUOS):
+    """The champions worth considering in the rest of a draft with 3 picks per team, for each team and open role:
+    the n best against every enemy that may end up in that lane and next to every possible duo partner, the best
+    `replies` counters to each of the `counters` strongest champions the enemy could still put there, and the best
+    `duos` whole bot-sup pairs. Not a proof: check() measures what a wider pool changes."""
+    avail, V = d.available(len(scorer.names)), scorer.search_value
+    may = {s: [[c for c in d.picks[s] if scorer.eligible[c, r]] for r in range(5)] for s in d.picks}
+    opens = {s: open_roles(scorer, d.picks[s]) for s in d.picks}
+    top = lambda v, k: avail[np.argsort(-v[avail], kind="stable")[:k]]
+    zero, out = np.zeros(len(scorer.names)), set()
+    for s, o in (("blue", "red"), ("red", "blue")):
+        edges = {}
+        for r in opens[s]:
+            edges[r] = [scorer.lane[r][:, e] for e in may[o][r]] + ([zero] if r in opens[o] or not may[o][r] else [])
+            mates = [scorer.duo[:, p] if r == 3 else scorer.duo[p] for p in may[s][7 - r]] if r >= 3 else []
+            if not mates or 7 - r in opens[s]:
+                mates.append(zero)
+            for edge, mate in itertools.product(edges[r], mates):
+                out |= set(top(V[:, r] + edge + mate, n))
+            if r in opens[o]:
+                for e in top(V[:, r], counters):
+                    out |= set(top(V[:, r] + np.max(mates, 0) + scorer.lane[r][:, e], replies))
+        if 3 in edges and 4 in edges:
+            for bot, sup in itertools.product(edges[3], edges[4]):
+                pair = (V[:, 3] + bot)[avail, None] + (V[:, 4] + sup)[avail] + scorer.duo[np.ix_(avail, avail)]
+                np.fill_diagonal(pair, -np.inf)
+                i, j = np.unravel_index(np.argsort(-pair, axis=None)[:duos], pair.shape)
+                out |= set(avail[i]) | set(avail[j])
+    return np.array(sorted(out))
 
 
 class Phase2:
-    """Exact search over the phase-2 bans from one state. Picks don't change during these bans, so each team's
-    value for every pair of added champions is computed once over the candidate pool U, and a leaf (the endgame
-    after the bans) is a lookup on the still-available part of U: best play over the top 4 per team and open
-    role, as in endgame.exact. Availability is a bitmask over U, which also keys the memo."""
+    """Everything after the first six picks: the phase-2 bans S F S F, then the endgame S F F S. Bans don't change
+    the picks, so every endgame reads one table over the pool: S's pair of last picks against F's pair, both teams'
+    roles settled together. A set of available champions is a bitmask over the pool. Values here are S's logit
+    without the side term. margin: ignore role assignments this far (logits) below a team's best one."""
 
-    def __init__(self, scorer, st, extra=0):
-        self.sc, self.st, self.extra = scorer, st, extra  # extra: wider candidate sets than exactness needs (check)
+    def __init__(self, scorer, st, pool_size={}, margin=np.inf):
         d = st.draft()
-        self.S, self.F = d.team("S"), d.team("F")
-        avail = d.available(len(scorer.names))
-        self.U = U = candidates(scorer, d, avail, ["blue", "red"], per_role=len(ORDER) - st.step + extra)
-        m = len(U)
-        A, B = np.meshgrid(U, U, indexing="ij")
-        tv = lambda side: scorer.team_value(np.stack([np.full(m * m, c) for c in st.picks[side]] + [A.ravel(), B.ravel()], 1)).reshape(m, m)
-        self.vs, self.vf = tv(self.S), tv(self.F)
-        np.fill_diagonal(self.vs, -np.inf)
-        self.orders = [np.argsort(-scorer.search_value[U, r], kind="stable")
-                       for side in ("blue", "red") for r in open_roles(scorer, st.picks[side])]
-        self.threat = {side: scorer.search_value[U][:, open_roles(scorer, st.picks["red" if side == "blue" else "blue"])].max(1)
-                       for side in ("blue", "red")}
-        self.sign = 1.0 if self.S == "blue" else -1.0
-        self.memo, self.leaves = {}, {}
+        self.st, self.U = st, pool(scorer, d, **pool_size)
+        m = self.m = len(self.U)
+        S, F = d.team("S"), d.team("F")
+        self.sign, self.side = (1 if S == "blue" else -1), scorer.side
+        self.fg = np.array(list(itertools.combinations(range(m), 2)))
+        teams = [lineups(scorer, d.picks[s], self.U[self.fg]) for s in (S, F)]
+        for x in teams:
+            best = np.maximum.reduceat(x.value, x.starts())
+            keep = x.value >= best[x.team] - margin
+            x.champs, x.value, x.team = x.champs[keep], x.value[keep], x.team[keep]
+        q = settled(scorer, *teams)
+        f, g = self.fg.T
+        T = self.T = np.full((m, m, len(self.fg)), -np.inf, np.float32)  # S's first pick x, its last pick y, F's pair
+        T[f, g] = T[g, f] = q
+        k = np.arange(len(self.fg))
+        T[:, f, k] = T[:, g, k] = -np.inf
+        keep = min(KEEP, m)
+        top = np.argpartition(-T, keep - 1, axis=1)[:, :keep]  # S's best last picks per (x, F's pair), best first
+        order = np.argsort(-np.take_along_axis(T, top, 1), axis=1, kind="stable")
+        self.last = np.take_along_axis(top, order, 1)
+        self.value_last = np.take_along_axis(T, self.last, 1)
+        x = np.arange(m)[:, None]
+        self.clash = (f == x) | (g == x)
+        self.full = (1 << m) - 1
+        self.ends, self.memo = {}, {}
 
-    def bits(self, mask):
-        return (mask >> np.arange(len(self.U), dtype=object) & 1).astype(bool)
+    def end(self, mask):
+        """The endgame with these champions available: S's value for each (x, F's pair), who is available, and each
+        x's value once F answers it best."""
+        if mask not in self.ends:
+            A = np.unpackbits(np.frombuffer(mask.to_bytes(32, "little"), np.uint8), bitorder="little")[:self.m].astype(bool)
+            ok = A[self.last]
+            R = np.take_along_axis(self.value_last, ok.argmax(1)[:, None], 1)[:, 0]
+            for x, j in zip(*np.where(~ok.any(1))):  # all KEEP best are gone
+                R[x, j] = self.T[x, A, j].max()
+            R[self.clash] = np.inf
+            R[:, ~A[self.fg].all(1)] = np.inf
+            self.ends[mask] = R, A, R.min(1)
+        return self.ends[mask]
 
-    def top_available(self, mask, n):
-        avail = self.bits(mask)
-        return np.unique(np.concatenate([o[avail[o]][:n] for o in self.orders]))
+    def end_value(self, mask):
+        _, A, low = self.end(mask)
+        return low[A].max()
 
-    def leaf(self, mask):
-        if mask in self.leaves:
-            return self.leaves[mask]
-        P = self.top_available(mask, 4 + self.extra)
-        vs, vf = self.vs[np.ix_(P, P)], self.vf[np.ix_(P, P)]
-        m = len(P)
-        a = np.arange(m)
-        order = np.argsort(-vs, axis=1, kind="stable")[:, :4]  # S's best last picks after its 4th pick x
-        f, g = a[None, :, None, None], a[None, None, :, None]
-        ok = (order[:, None, None, :] != f) & (order[:, None, None, :] != g)  # (x, f, g, k)
-        best = vs[a[:, None, None], np.take_along_axis(np.broadcast_to(order[:, None, None, :], ok.shape), ok.argmax(-1)[..., None], -1)[..., 0]]
-        u = best - vf[None]
-        u[(a[None, :, None] == a[None, None, :]) | (a[None, :, None] == a[:, None, None]) | (a[None, None, :] == a[:, None, None])] = np.inf
-        self.leaves[mask] = v = self.sc.side + self.sign * u.min((1, 2)).max()
-        return v
+    def end_holds(self, mask, t):
+        """holds() once the bans are done."""
+        R, A, low = self.end(mask)
+        plan = 0
+        if low[A].max() >= t:  # S's plan: a 4th pick, and a last pick for every answer
+            x = np.where(A, low, -np.inf).argmax()
+            works = (self.T[x][:, np.isfinite(R[x])] >= t) & A[:, None]
+            plan |= 1 << int(x)
+            while works.shape[1]:
+                y = works.sum(1).argmax()
+                plan |= 1 << int(y)
+                works = works[:, ~works[y]]
+            return True, plan
+        works = (R < t)[A]  # F's plan: a pair for every 4th pick
+        while len(works):
+            j = works.sum(0).argmax()
+            plan |= 1 << int(self.fg[j, 0]) | 1 << int(self.fg[j, 1])
+            works = works[~works[:, j]]
+        return False, plan
 
-    def value(self, mask, step, alpha=-np.inf, beta=np.inf):
-        """Blue win logit under best play, alpha-beta with a memo on (available set, position)."""
+    def holds(self, mask, step, t):
+        """Can S get at least t * GRID from here? Also the champions the winner's plan needs. A ban of any other
+        champion leaves that plan standing, so the loser only has to try banning those: nothing is lost by it."""
         if step == ENDGAME_START:
-            return self.leaf(mask)
-        key = (mask, step)
-        if key in self.memo:
-            flag, v = self.memo[key]
-            if flag == 0 or (flag > 0 and v >= beta) or (flag < 0 and v <= alpha):
-                return v
-        blue = self.st.team(ORDER[step][0]) == "blue"
-        a0, b0 = alpha, beta
-        best = -np.inf if blue else np.inf
-        for i in self.moves(mask, step):
-            v = self.value(mask & ~(1 << int(i)) if i >= 0 else mask, step + 1, alpha, beta)
-            if blue:
-                best, alpha = max(best, v), max(alpha, v)
-            else:
-                best, beta = min(best, v), min(beta, v)
-            if alpha >= beta:
-                break
-        self.memo[key] = (0 if a0 < best < b0 else (1 if best >= b0 else -1), best)
-        return best
+            return self.end_holds(mask, t * GRID)
+        if (mask, step, t) not in self.memo:
+            mine = ORDER[step][0] == "S"
+            yes, plan = self.holds(mask, step + 1, t)  # no ban
+            if yes != mine:
+                for i in np.flatnonzero([plan >> i & 1 for i in range(self.m)]):
+                    bit = 1 << int(i)
+                    yes, reply = self.holds(mask & ~bit, step + 1, t)
+                    if yes == mine:
+                        plan = reply | bit
+                        break
+                    plan |= reply
+            self.memo[mask, step, t] = yes, plan
+        return self.memo[mask, step, t]
 
-    def moves(self, mask, step):
-        """Candidate bans (positions in U, -1 = PASS): exact top-n per team and open role, n = removals left,
-        most threatening to the other team first."""
-        c = self.top_available(mask, len(ORDER) - step + self.extra)
-        side = self.st.team(ORDER[step][0])
-        return list(c[np.argsort(-self.threat[side][c], kind="stable")]) + [-1]
+    def value(self, mask, step, guess):
+        """S's value under best play (rounded down to GRID), searching outward from a guess, then halving."""
+        lo, width = int(np.floor(guess / GRID)), 4
+        while not self.holds(mask, step, lo)[0]:
+            lo, width = lo - width, 2 * width
+        hi = lo + 4
+        while self.holds(mask, step, hi)[0]:
+            lo, hi = hi, hi + 2 * (hi - lo)
+        while hi - lo > 1:
+            t = (lo + hi) // 2
+            lo, hi = (t, hi) if self.holds(mask, step, t)[0] else (lo, t)
+        return lo * GRID
 
-
-def phase2_moves(scorer, st, extra=0):
-    """Value of every distinct ban at a phase-2 ban decision: the exact candidates plus PASS (any other ban is
-    equivalent to PASS). Returns (champion ids, PASS = -1; blue logits)."""
-    p = Phase2(scorer, st, extra)
-    full = (1 << len(p.U)) - 1
-    moves = p.moves(full, st.step)
-    z = np.array([p.value(full & ~(1 << int(i)) if i >= 0 else full, st.step + 1) for i in moves])
-    return np.array([p.U[i] if i >= 0 else PASS for i in moves]), z
+    def logit(self, v):
+        return self.side + self.sign * v
 
 
-PERMS_K = {k: np.array(list(itertools.permutations(range(5), k))) for k in range(1, 5)}
+def phase2_moves(scorer, st, pool_size={}):
+    """Value of every ban worth considering at a phase-2 ban decision, and of no ban (a ban outside the pool counts
+    as that). Returns (champion ids, PASS = -1; blue logits)."""
+    p = Phase2(scorer, st, pool_size)
+    v = [p.value(p.full, st.step + 1, p.end_value(p.full))]
+    v += [p.value(p.full & ~(1 << i), st.step + 1, v[0]) for i in range(p.m)]
+    return np.r_[PASS, p.U], p.logit(np.array(v))
 
 
-def gains(scorer, champs):
-    """Each champion's value to a team as its next pick: its best role among those the team's current best
-    assignment leaves open (no re-assignment of earlier picks; the exact endgame handles flex at the end)."""
-    if len(champs) == 5:
-        return np.full(len(scorer.names), -np.inf)
-    used = []
-    if champs:
-        P = PERMS_K[len(champs)]
-        used = P[scorer.search_value[np.array(champs, int)[None, :], P].sum(1).argmax()]
-    return scorer.search_value[:, [r for r in range(5) if r not in used]].max(1)
+def endgame_value(scorer, st):
+    """Blue win logit of a state with 3 picks per team as if the bans were done, over a small pool (phase-1 leaves)."""
+    p = Phase2(scorer, st, LEAF_POOL, LEAF_MARGIN)
+    return p.logit(p.end_value(p.full))
 
 
 def denial(g):
@@ -205,15 +304,13 @@ def denial(g):
 def greedy_move(scorer, picks, side, kind, avail):
     """The greedy choice: picks take own value + denial of the opponent's best; bans take the opponent's
     denial minus our own (don't ban what we'd lose ourselves)."""
-    other = "red" if side == "blue" else "blue"
-    gT, gO = gains(scorer, picks[side]), gains(scorer, picks[other])
-    gT[~avail], gO[~avail] = -np.inf, -np.inf
+    roles = roles_so_far(scorer, picks)
+    gT, gO = (np.where(avail, gains(scorer, roles, s, avail), -np.inf) for s in (side, "red" if side == "blue" else "blue"))
     if kind == "pick":
         score = gT + denial(gO)
     else:  # ties (e.g. both teams empty, so both want the same champion) go to the opponent's most valuable
         score = denial(gO) - denial(gT) + 1e-3 * np.where(np.isfinite(gO), gO, 0)
-    score[~avail] = -np.inf
-    return score
+    return np.where(avail, score, -np.inf)
 
 
 def rollout(scorer, st):
@@ -233,8 +330,6 @@ def rollout(scorer, st):
 def shallow(scorer, st, depth, width, alpha=-np.inf, beta=np.inf):
     """Depth-limited alpha-beta over the `width` best greedy candidates per move (plus PASS at bans); leaves
     valued by a greedy rollout to the endgame and the exact endgame. Blue win logit."""
-    if st.step >= ENDGAME_START:
-        return endgame_value(scorer, st)
     if depth == 0:
         return endgame_value(scorer, rollout(scorer, st))
     side, kind = st.to_move()
@@ -256,7 +351,7 @@ def shallow_candidates(scorer, st, width):
     avail = np.zeros(len(scorer.names), bool)
     avail[st.draft().available(len(scorer.names))] = True
     if kind == "ban":  # worth considering: what the opponent would most like to have (the greedy ban only scores its best)
-        score = gains(scorer, st.picks["red" if side == "blue" else "blue"])
+        score = gains(scorer, roles_so_far(scorer, st.picks), "red" if side == "blue" else "blue", avail)
         score[~avail] = -np.inf
     else:
         score = greedy_move(scorer, st.picks, side, kind, avail)
@@ -275,7 +370,7 @@ def move_values(scorer, st):
     (every legal pick) and phase-2 bans (every distinct ban), shallow search in phase 1 (the ROOT best by greedy
     score). Returns (champion ids, PASS = no ban; logits)."""
     if st.step >= ENDGAME_START:
-        root, z, _ = minimax(scorer, st.draft())
+        root, z, _ = solve(scorer, st.draft())
         return root, z
     if st.step >= PHASE2_BANS:
         return phase2_moves(scorer, st)
@@ -284,22 +379,21 @@ def move_values(scorer, st):
 
 def recommend(scorer, st, top=5):
     side, kind = st.to_move()
-    other = "red" if side == "blue" else "blue"
+    if st.step >= ENDGAME_START:
+        return side, kind, endgame_recommend(scorer, st.draft(), top)[1]
     moves, z = move_values(scorer, st)
     p = win_prob(z, side)
     order = np.argsort(-p, kind="stable")
+    avail = np.zeros(len(scorer.names), bool)
+    avail[st.draft().available(len(scorer.names))] = True
+    fills = role_gains(scorer, roles_so_far(scorer, st.picks), side if kind == "pick" else "red" if side == "blue" else "blue", avail)
     rows = []
     for rank, i in enumerate(order[:top]):
         c = int(moves[i])
         row = {"move": "no ban" if c == PASS else scorer.names[c], "win%": 100 * p[i],
                "drop": 100 * (p[i] - p[order[rank + 1]]) if rank + 1 < len(order) else np.nan}
         if c != PASS:  # the role it would fill: for picks our own, for bans the opponent's
-            team = st.picks[side if kind == "pick" else other]
-            g = np.full(5, -np.inf)
-            for r in range(5):
-                if r in (open_roles(scorer, team) if len(team) < 5 else []):
-                    g[r] = scorer.search_value[c, r]
-            r = int(np.argmax(g)) if np.isfinite(g).any() else int(np.argmax(scorer.search_value[c]))
+            r = int(np.argmax(fills[c]))
             row |= {"role": ROLES[r], "strength": scorer.strength[c, r], "sd": scorer.sd[c, r], "coverage": scorer.coverage[c, r],
                     "data": data_label(scorer.coverage[c, r])}
         rows.append(row)
@@ -341,7 +435,7 @@ def calibrate(n=20, settings=((1, 6), (2, 6), (3, 6))):
     res = []
     for g in sample_games(games, n, seed=1):
         row = games.iloc[g]
-        sc = Scorer(*load_table(month[g], row.patch, games))
+        sc = Scorer(*load_table(month[g], row.patch, games, pairs=True))
         st = game_state(sc, row, locks[g], PHASE2_BANS)
         side = st.to_move()[0]
         moves, z = phase2_moves(sc, st)
@@ -365,7 +459,7 @@ def calibrate(n=20, settings=((1, 6), (2, 6), (3, 6))):
 
 
 def check(n=20, wide=False):
-    """Exactness and speed on real 2026 phase-2 states: pruned candidates vs. twice as many."""
+    """Speed on real 2026 phase-2 states, and with wide: what a much wider pool changes."""
     from draft_analysis.model.champions import fearless_locks
     from draft_analysis.paths import PROCESSED_DIR
     from draft_analysis.engine.strength_table import load_table
@@ -376,14 +470,14 @@ def check(n=20, wide=False):
     times, worst = [], 0.0
     for g in sample_games(games, n):
         row = games.iloc[g]
-        sc = Scorer(*load_table(month[g], row.patch, games))
+        sc = Scorer(*load_table(month[g], row.patch, games, pairs=True))
         st = game_state(sc, row, locks[g], PHASE2_BANS)
         S = st.team("S")
         t = time.time()
         moves, z = phase2_moves(sc, st)
         times.append(time.time() - t)
         if wide:
-            m2, z2 = phase2_moves(sc, st, extra=3)
+            m2, z2 = phase2_moves(sc, st, WIDE_POOL)
             ref = dict(zip(moves.tolist(), z))
             gap = max(abs(v - ref.get(c, ref[PASS])) for c, v in zip(m2.tolist(), z2))
             worst = max(worst, gap)
@@ -437,7 +531,7 @@ def validate(n=240, procs=8):
     sample = sample_games(games, n, seed=3)
     scorers = {(month[g], games.patch.iat[g]): None for g in sample}
     for k in scorers:
-        scorers[k] = Scorer(*load_table(*k, games=games))
+        scorers[k] = Scorer(*load_table(*k, games=games, pairs=True))
     _POOL.update(games=games, locks=fearless_locks(games), month=month, scorers=scorers)
     t = time.time()
     with get_context("fork").Pool(procs) as pool:
@@ -465,7 +559,7 @@ def example(index=-1, top=3):
     games = pd.read_parquet(PROCESSED_DIR / "games.parquet")
     g = index % len(games)
     row = games.iloc[g]
-    sc = Scorer(*load_table(row.date.strftime("%Y-%m-01"), row.patch, games))
+    sc = Scorer(*load_table(row.date.strftime("%Y-%m-01"), row.patch, games, pairs=True))
     locks = fearless_locks(games)[g]
     print(f"{row.date:%Y-%m-%d} {row.league} {row.blue_team} (blue) vs {row.red_team} (red), patch {row.patch}, "
           f"first pick {row.first_pick_side.lower()}; {'blue' if row.blue_win else 'red'} won. Fit before {row.date:%Y-%m-01}."
@@ -534,17 +628,18 @@ def main():
     if args.mode == "example":
         return example(args.n)
 
-    sc = Scorer(*load_table(args.cut, args.patch), kappa=args.kappa)
-    print(data_note(args.cut, args.patch))
+    sc = Scorer(*load_table(args.cut, args.patch, pairs=True), kappa=args.kappa)
+    print(data_note(args.cut, args.patch, pairs=True))
     names = lambda text: [PASS if x.strip().lower() == "none" else parse_names(sc, x)[0] for x in text.split(",") if x.strip()]
     st = live_state(sc, args.first_pick, {s: names(getattr(args, f"{s}_picks")) for s in ("blue", "red")},
                     {s: names(getattr(args, f"{s}_bans")) for s in ("blue", "red")}, parse_names(sc, args.fearless))
     if st.step == len(ORDER):
-        z = sc.score(np.array([st.picks["blue"]]), np.array([st.picks["red"]]))[0]
+        z = final_roles(sc, st.draft())[1]
         return print(f"Completed draft: blue wins {100 * win_prob(z, 'blue'):.1f}% (search values, kappa {args.kappa})")
     t = time.time()
     side, kind, table = recommend(sc, st, args.top)
-    how = "exact" if st.step >= PHASE2_BANS else f"search {DEPTH} moves deep over the {ROOT} best-looking moves"
+    how = ("exact" if st.step >= ENDGAME_START else "searched to the end over the champions that matter" if st.step >= PHASE2_BANS
+           else f"rough: the {ROOT} best-looking moves, each played out quickly")
     print(f"{side} to {kind} (draft position {st.step + 1} of 20, {how}, {time.time() - t:.1f}s). win% = {side}'s win "
           "probability under best play by both teams (side + draft, equal teams, strength - kappa x sd). For a ban, "
           "role/strength/sd/coverage are the champion's for the opponent. sd = uncertainty of strength (0.04 is ~1 win% point); "

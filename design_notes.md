@@ -37,6 +37,7 @@ Thresholds and defaults here are working choices, not findings. Most were set by
 | `SCALE` ×1.13 / ×0.75 by sign | fitted on 2024–25 | Borderline: above − below = −0.39 [−0.82, +0.05]. One overall scale is 0.93 [0.80, 1.09]. But 2026, not used to fit it, shows the same shortfall above 0: 0.55 [0.16, 0.95] | keep (stopgap) | the prior or the model changes, or the next test window is opened |
 | role eligibility: coverage ≥ 5 | added after the Lulu jungle bug | No support: the 1,277 real picks it would forbid did +0.157 [+0.032, +0.300] logits better than the table says. But pros chose those on purpose, so it doesn't show that the solver could safely invent such picks | keep as a guard, together with the next row | odd roles did show up (Ambessa mid, Ryze top, 2026-12-22), hence the next row |
 | role eligibility: also ≥ 5% of the champion's own pro games (`MIN_SHARE`) | added 2026-12-22: with coverage alone, weak champions escape to a role with ~20 games in it | Real teams given the roles they really played, 2025 / 2026: 78.4 / 77.1% without it, 89.6 / 93.3% at 5%, 91.5 / 92.9% at 10%. It forbids a role really played for 5.8 / 4.2% of teams (10%: 9.0 / 8.4%) | **5%** | a real flex pick is missing from recommendations |
+| `search.EXPOSED` = 0.5: share of the enemy's best counter charged to an early pick | judgment, 2026-12-22 | Self-play, not real results: 0.5 beats 0 by 2.1 ± 0.9 points for greedy play; 0.5 vs 1 unclear | **0.5** | phase-1 search changes, or safe blind picks look over- or underrated |
 | "low: maybe" label under 100 recency-weighted pro games (`LOW_DATA`) | Arvind's idea; the number is judgment (100 games pin a win rate to about ±5 points) | Display only, changes no value or ranking | keep | too many or too few picks carry it (27% of top endgame picks do) |
 | ≥ 0.0005 gain on 2024–25 before spending 2026 | judgment | Decide on one year, check on the other, 2,964 setting pairs: 83% of accepted gains hold up, 323 real ones missed. "Interval excludes 0": 86%, 486 missed. "Any gain": 72%, 154 missed | keep | gains being tested are typically smaller than this |
 | ~1,600 master+ SoloQ games per pick before the next try | noise estimate | No threshold: the smoothed weight grows gradually, +0.17/+0.34 at ~290 effective games, +0.24/+0.36 at ~575, +0.38/+0.46 at 1,161, +0.51 at 2,326 | **dropped** | – |
@@ -360,7 +361,7 @@ Power is low: if any one tool setting were exactly right, the expected gain over
     - Checks: equals a separate brute force on 24 small random drafts, equals `exact()` with matchups off, and table + pairs equals the fitted model's draft value to 3e-16. S4 takes 0.36 s (median; 1.6 s at most), F4 0.17 s, F5/S5 under 0.01 s.
     - Effect on 1,200 real decisions (Aug–Oct 2026, results not used): the top pick stays the same in only 20–30%, and the old top pick costs 1.0–1.5 points. 86 different champions come first instead of 26. Pros' own picks rank a little higher (S4 median 33, was 42; S5 15, was 18). Less: Alistar, Ashe, Ahri, Rell. More: Blitzcrank, Swain, Zaahen, Malphite, Galio.
     - **It leans on thin data more than before:** 27% of its top picks have under 100 pro games in the role they fill and 9% under 30 (it was 7% under 100 without matchups and with the old role rule). Mostly Aurelion Sol, Swain and Yasuo mid, Sett top, Rengar jng, Morgana sup (~10). The matchup part rests on plenty of SoloQ games, the strength part on almost nothing. Hence the "low: maybe" label, and a separate "maybe good" list under the main one. Arvind finds Swain and Yasuo mid, Sett top and Rengar jng plausible as frequent last-phase picks (2026-12-22).
-    - The earlier phases (`search.py`, including its own endgame steps) still ignore matchups, so the two tools can disagree. Next step.
+    - The earlier phases use matchups too since later the same day ("Early-draft search").
   - Output: top-k moves with win% under best play, drop to the next move, coverage, and the best continuation. CLI: `endgame recommend`. Before the endgame it only scores the picks so far.
 - **Validation (2026, monthly fits before each month, table at each game's patch):** 9,750 games with full pick order, 39,000 endgame decisions.
   - Consistency: table scorer = `Model.predict_draft` + side to 4e-16. Pruned minimax = exact fast path to 2e-15 on 60 decisions.
@@ -395,6 +396,25 @@ Power is low: if any one tool setting were exactly right, the expected gain over
 
 ## Early-draft search (2026-11-27, `search.py`)
 
+- **2026-12-22: matchups in every phase (`search recommend`); the entries below describe the additive version it replaced.**
+  - Endgame: `endgame.solve()`, so both tools give the same answer.
+  - Phase-2 bans: searched to the end over a pool of ~40 champions. All endgames share one table of last pairs against last pairs. Search asks "can S still get at least t?", and only bans that hit the winner's plan are tried, which loses nothing. Matches brute force on 8 small drafts. On 40 real states (Aug–Oct 2026) a pool of ~59 changes the value by 0.06 points on average, 0.6 at most. Usually ~1 s, up to ~10 s with many flex picks.
+  - Phase 1: one move ahead over the 20 best-looking moves, then a greedy play-out that counts lanes and duos. New: an early pick is charged half (`EXPOSED`) of what the enemy gains from its best counter.
+  - Self-play (two versions draft phase 1 against each other on 4 patches with 15 random locks, both sides; scored by the phase-2 search, ± standard error, in win% points):
+
+    | versions | gain | starts |
+    |---|---|---|
+    | greedy play with matchups vs the old additive search | +2.6 ± 1.0 | 24 |
+    | greedy, `EXPOSED` 0.5 vs 0 | +2.1 ± 0.9 | 24 |
+    | greedy, 1 vs 0.5; 1.5 vs 1 | +1.3 ± 0.8; +0.4 ± 0.4 | 24; 96 |
+    | one move ahead vs greedy | +3.6 ± 0.9 | 24 |
+    | **one move ahead vs the old search** | **+2.6 ± 0.8** | 24 |
+    | same with `EXPOSED` 1 vs the old search | +1.1 ± 1.1 | 15 |
+    | one move ahead, `EXPOSED` 1 vs 0.5 | −0.7 ± 1.1 | 14 |
+    | 40 moves instead of 20; two moves ahead instead of one | −0.7 ± 1.0; +0.4 ± 1.0 | 13; 12 |
+
+    So the simplest version stays. This measures search quality by the model's own values, not results of real games.
+  - Not done: `validate` and `calibrate` rerun with matchups (pros' moves against the search; needs the missing monthly pair fits), and a measure of how noisy phase-1 values are now.
 - **Whole-draft recommendations** for whoever is on the clock. Values are minimax under the draft model: blue win logit, side + draft, equal teams, strength − κ·sd. `search recommend` takes each team's bans and picks so far in their own order ("none" = no ban) and replays the draft order from first-pick side.
   - Endgame: `endgame.minimax`, exact.
   - Phase-2 bans: exact.

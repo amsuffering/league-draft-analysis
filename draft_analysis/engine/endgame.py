@@ -227,7 +227,7 @@ def solve(scorer, draft):
     together. Lane counters tie the teams' values to each other, so neither exact()'s tables nor minimax()'s pruning
     holds. Instead final teams of S meet final teams of F, one matrix per root pick. Two shortcuts, both exact:
     - Teams that need an ineligible role are dropped wherever enough others stay available that the penalty would
-      never be worth paying.
+      never be worth paying. (With only ~6 champions left in all, F could pay it to leave S none that fit.)
     - For S's 4th pick, F's pairs are first scored against only PROBES of S's last picks. That can only underrate S's
       best reply, so a pair that already looks worse for F than another pair's full value can't be F's choice."""
     seq = draft.remaining()
