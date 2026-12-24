@@ -9,7 +9,9 @@ how much pro data is behind it, so search can't exploit a champion-role that won
 - Uncertainty (sd): Laplace approximation (curvature of the fit around its best value) restricted to the
   champion chains. Precision = game curvature sum p(1-p) of each state's training games + the chain prior,
   which is tridiagonal per champion-role, so its exact inverse diagonal is cheap. Ignoring the coupling with
-  player ratings and other champions makes it slightly too small. Forecasting k patches ahead adds variance:
+  player ratings and other champions makes it ~2% too small (posterior.py check). It separates seen from unseen
+  champion-roles only weakly: ~0.07 with thousands of games, 0.12 with none, because strength may drift every
+  patch. Forecasting k patches ahead adds variance:
   phi^2k x var + sigma^2 (1 - phi^2k), so it grows toward the prior's sigma^2.
 - Coverage: recency-weighted training games in that role, each weighted phi^(2 x patches away), the share of a
   game's information the chain carries to the target patch (half-life ~14 patches at tau = 40).
@@ -36,7 +38,7 @@ from draft_analysis.data.ingest import ROLES
 from draft_analysis.paths import PROCESSED_DIR, versioned
 
 STRENGTH_DIR = versioned("strength")
-SIGMA, REVERT = 0.12, 40.0  # draft model v1
+SIGMA, REVERT = 0.12, 40.0  # draft model v1: best of sigma 0.08-0.25 x revert 5-1000 on 2024-25, flat near the top
 OFFROLE = 90.0  # role-share half-life in days (90 and 365 tied in tuning)
 
 

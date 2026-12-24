@@ -1,13 +1,16 @@
 """Checks for rules that used to live as prose in CLAUDE.md. A failing test here means a rule broke, so fix the
 code or data, not the test. The data checks skip when data/processed/games.parquet hasn't been built."""
+import re
+
 import numpy as np
 import pandas as pd
 import pytest
 
 from draft_analysis import paths
 from draft_analysis.data.ingest import ROLES
+from draft_analysis.data.leagues import home_leagues, tier1_leagues
 from draft_analysis.engine.scorer import data_label
-from draft_analysis.engine.search import ORDER
+from draft_analysis.engine.search import ORDER, State
 from draft_analysis.engine.strength_table import recent_share
 from draft_analysis.model.champions import PICK_POSITION, fearless_locks
 from draft_analysis.paths import PROCESSED_DIR
@@ -55,7 +58,8 @@ def test_five_distinct_picks_per_team(games):
     for s in ("blue", "red"):
         picks = games[[f"{s}_{r}_champion" for r in ROLES]]
         assert picks.notna().all().all()
-        assert (picks.nunique(axis=1) == 5).all()
+        ordered = np.sort(picks.to_numpy(str), axis=1)
+        assert (ordered[:, 1:] != ordered[:, :-1]).all()
 
 
 def test_missing_players_stored_empty(games):
@@ -66,6 +70,47 @@ def test_missing_players_stored_empty(games):
 
 def test_first_pick_side_values(games):
     assert set(games.first_pick_side.dropna().unique()) <= {"Blue", "Red"}
+
+
+def test_first_pick_is_not_side(games):
+    """Always blue through 2025, red in ~30% of 2026 games: rebuild draft orders from first_pick_side (search.ORDER).
+    Having first pick doesn't matter once side is known."""
+    red_first = games.first_pick_side == "Red"
+    assert not red_first[games.date < "2026"].any()
+    g = games[in_test(games)]
+    assert 0.2 < (g.first_pick_side == "Red").mean() < 0.4
+    assert g.groupby("first_pick_side").blue_win.mean().between(0.52, 0.55).all()
+
+
+def test_pick_order_gaps(games):
+    """17% of games lack pick order: all of 2016, 8-22% a year in 2017-2024, under 1% since. Roles are never missing."""
+    has = games[[f"{s}_pick{i}" for s in ("blue", "red") for i in range(1, 6)]].notna().all(axis=1)
+    by_year = has.groupby(games.date.dt.year).mean()
+    assert by_year[2016] == 0 and by_year.loc[2017:2024].between(0.75, 0.95).all() and (by_year.loc[2025:] > 0.98).all()
+
+
+def test_season_is_not_the_year(games):
+    """Fall qualifiers count toward the next season, so anything time-based uses `date`; no module reads `season`."""
+    assert (games.season == games.date.dt.year + 1).any()
+    code = {p.name: p.read_text() for p in (paths.DATA_DIR.parent / "draft_analysis").rglob("*.py")}
+    assert [name for name, text in code.items() if re.search(r"\.season\b|[\"']season[\"']", text)] == ["ingest.py"]
+
+
+def test_players_and_teams_are_keyed_by_id(games):
+    """Hundreds of player names belong to several people. A team id has one name, and academy teams have their own."""
+    both = lambda cols: pd.concat([games[[c, f"{c}_id"]].set_axis(["name", "id"], axis=1) for c in cols]).dropna().drop_duplicates()
+    players, teams = both([f"{s}_{r}_player" for s in ("blue", "red") for r in ROLES]), both(["blue_team", "red_team"])
+    assert (players.groupby("name").id.nunique() > 1).sum() > 100
+    assert teams.id.is_unique
+    assert teams[teams.name.isin(["T1", "T1 Esports Academy"])].id.nunique() == 2
+
+
+def test_fearless_is_detected(games):
+    """Oracle's Elixir has no fearless flag. Every major-league series is fearless from 2025, almost none was before."""
+    later = games.assign(locked=[len(x) > 0 for x in fearless_locks(games)])[games.game_in_series > 1]
+    later = later[later.league.isin(["LCK", "LPL", "LEC"])]
+    year = later.date.dt.year
+    assert later.locked[year >= 2025].mean() > 0.98 and later.locked[year == 2024].mean() < 0.03
 
 
 def test_fearless_series_can_cross_midnight():
@@ -79,6 +124,17 @@ def test_fearless_series_can_cross_midnight():
     assert locks[2] == set(played[:2].ravel())
 
 
+def test_fearless_locks_count_as_bans():
+    st = State("blue", {"blue": [0], "red": [1]}, [2], frozenset({3}))
+    assert st.draft().available(6).tolist() == [4, 5]
+
+
+def test_tier_1_leagues(games):
+    """Tier 1 = has sent teams to Worlds, MSI or First Stand. EWC would let in LFL, which it has invited."""
+    tier1 = tier1_leagues(games, home_leagues(games))
+    assert {"LCK", "LPL", "LEC", "LCS", "LCP", "CBLOL"} <= tier1 and not {"LFL", "LCKC", "LDL", "NACL"} & tier1
+
+
 def test_blue_side_rate(games):
     """Blue wins ~53% every year; far off means the label or sides got flipped somewhere."""
     rate = games.groupby(games.date.dt.year).blue_win.mean()
@@ -86,7 +142,7 @@ def test_blue_side_rate(games):
 
 
 def test_test_window_is_closed():
-    """New games must not join the 2026 test set (the bar, 0.5914, is on games before TEST_END)."""
+    """New games must not join the 2026 test set (the bar in test_results.py is on games before TEST_END)."""
     dates = pd.to_datetime(["2025-12-31 23:00", "2026-01-01 00:00", "2026-10-30 23:59", "2026-10-31 00:00", "2027-02-01 00:00"])
     assert in_test(pd.DataFrame({"date": dates})).tolist() == [False, True, True, False, False]
 

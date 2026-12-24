@@ -7,8 +7,8 @@ end by the team's best assignment (flex picks), so search only chooses champions
 banned, and locked out by fearless (champions.fearless_locks), which count as extra bans.
 
 Three solvers. solve() is the one the recommend command uses: it has the lane counters and bot-sup duos learned from
-SoloQ, which passed the 2026 test. The other two are for additive scorers (champion strengths only), which
-search.py's earlier phases still use:
+SoloQ, which passed the 2026 test. The other two are for additive scorers (champion strengths only), used by validate
+and the tests:
 - minimax(): general. Scores every leaf with scorer.score (any scorer: pairwise terms later), all legal moves
   at the root, and deeper only the top PER_ROLE champions per (team, role that team can still fill). For an
   additive scorer that pruning is exact: a champion outside the top 4 for a role always has a better one for
@@ -224,8 +224,9 @@ def settled(scorer, s, f):
 
 def solve(scorer, draft):
     """minimax() for a scorer with lane counters and duos: exact over all legal moves, with both teams' roles settled
-    together. Lane counters tie the teams' values to each other, so neither exact()'s tables nor minimax()'s pruning
-    holds. Instead final teams of S meet final teams of F, one matrix per root pick. Two shortcuts, both exact:
+    together: F's best assignment against S's best answer, since S picks last. (Letting F answer instead changes few
+    drafts; ignoring the enemy's roles moves 30% of real ones by 0.25+ win% points.) Lane counters tie the teams'
+    values to each other, so neither exact()'s tables nor minimax()'s pruning holds. Instead final teams of S meet final teams of F, one matrix per root pick. Two shortcuts, both exact:
     - Teams that need an ineligible role are dropped wherever enough others stay available that the penalty would
       never be worth paying. (With only ~6 champions left in all, F could pay it to leave S none that fit.)
     - For S's 4th pick, F's pairs are first scored against only PROBES of S's last picks. That can only underrate S's

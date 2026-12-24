@@ -2,14 +2,14 @@
 
 Why SoloQ: pro data has a median of 4 games per pair, so pair terms fit on pro games never helped. The SoloQ
 matchup behind a typical game has been played 1,000+ times, and pairs learned there carry over to pro games
-(design_notes.md, "SoloQ pairs on pro games").
+(tests/test_results.py has the 2026 gain, design_notes.md the experiments).
 
 SoloQ model: ridge logistic (MAP, one normal prior sd per block) of the result on blue minus red
 - champion-role strength plus its deviations per quarter, patch and tier group, so that a pair can't get credit
   for a champion simply being strong (lately, or in that tier);
 - one term per lane matchup and one per bot-sup duo: what the pair adds beyond its two champions' strengths.
 Pair terms are one value over all patches: matched to the patch or quarter they lose most of what they predict, since
-each pair then has too few games (design_notes.md). Only the pair terms are used. The draft model learns from pro
+each pair then has too few games. Only the pair terms are used. The draft model learns from pro
 games how much they count (one weight, prior sd 1).
 
 As-of: a pro game's value comes from the fit on SoloQ games before the first day of its month, so games before

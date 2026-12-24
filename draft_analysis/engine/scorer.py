@@ -14,7 +14,7 @@ Search calls this on millions of drafts, so everything is numpy gathers over an 
   an ineligible champion-role pays PENALTY logits per slot, so it only happens when nothing else fits.
 - Search values are the plain posterior means (kappa = 0). kappa > 0 makes them strength - kappa x sd, which marks
   uncertain champion-roles down. That was the default (1) until real 2024-25 picks showed the opposite: uncertain
-  ones did better than the table says (design_notes.md, "Rules and defaults"). The CLIs print the sd instead.
+  ones did better than the table says (see KAPPA). The CLIs print the sd instead.
 - Strengths are recalibrated by sign before that (SCALE): in games after each monthly fit, positive table
   strengths deliver only ~3/4 of their value and negative ones slightly more than theirs (next_patch.py; learned
   on 2024-25: x1.13 below 0, x0.75 above; 2026 alone gives x1.16 / x0.55). scale=(1, 1) is the raw model, which
@@ -31,10 +31,24 @@ from draft_analysis.data.ingest import ROLES
 
 PERMS = np.array(list(itertools.permutations(range(5))))  # PERMS[p, r] = which of the 5 champions plays role r
 PENALTY = 10.0
-KAPPA, MIN_COVERAGE, MIN_SHARE = 0.0, 5.0, 0.05
-LOW_DATA = 100.0  # display only: below this coverage a win rate is uncertain by 5+ points, so the CLIs say "low: maybe"
-RARE_LATELY = 0.03  # display only: picked in fewer of the last 90 days' pro games, the CLIs say "rare lately" (strength_table.recent_share)
-SCALE = (1.13, 0.75)  # (below 0, above 0) multipliers on table strength, learned on 2024-25 (next_patch.py --period tune)
+
+# Working choices, not findings. Each says where it comes from (tests on 2024-25) and when to look at it again.
+# KAPPA was 1, set by judgment. Contradicted: the effect of sd is +1.33 [+0.44, +2.21] where kappa 1 needs about -1.
+# Not made negative: pros probably pick rare champions when they've prepared them.
+KAPPA = 0.0
+# MIN_COVERAGE has no support: the 1,277 real picks it forbids did +0.157 [+0.032, +0.300] logits better than the table
+# says. Kept as a guard, since pros chose those on purpose and the solver would invent them.
+MIN_COVERAGE = 5.0
+# MIN_SHARE: 2025 / 2026 teams given the roles they really played: 78 / 77% without it, 90 / 93% at 5%, 92 / 93% at
+# 10%, which forbids more real roles (9 / 8% of teams, against 6 / 4%). Look again if a real flex pick is missing.
+MIN_SHARE = 0.05
+# SCALE: (below 0, above 0) multipliers on table strength (next_patch.py --period tune). A stopgap: the difference is
+# borderline on 2024-25 (-0.39 [-0.82, +0.05]), but 2026 shows the same shortfall, and top_causes.py found no cause to
+# fix instead. An asymmetric prior is untried. Look again when the prior or the model changes.
+SCALE = (1.13, 0.75)
+# Labels only, no effect on values or ranking; both numbers are judgment. Look again if they show up on real meta picks.
+LOW_DATA = 100.0  # below this coverage a win rate is uncertain by 5+ points: "low: maybe" (27% of top endgame picks)
+RARE_LATELY = 0.03  # picked in fewer of the last 90 days' pro games: "rare lately" (strength_table.recent_share)
 
 
 def data_label(coverage, recent):

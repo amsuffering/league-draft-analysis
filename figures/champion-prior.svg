@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="318" viewBox="0 0 760 318" role="img" aria-labelledby="title desc">
+<title id="title">Prior for a champion in one role</title>
+<desc id="desc">A normal density with mean zero and standard deviation 0.12 logits. The shaded interval from −0.12 to +0.12 contains 68.3% of the prior probability.</desc>
+<style>
+  text{font:16px 'DejaVu Sans',sans-serif;fill:#506079;font-variant-numeric:tabular-nums}
+  .axis{font-size:17px;fill:#1e3049}
+  .label{font-size:17px;font-weight:bold;fill:#1254a0}
+  .warm{font-size:17px;font-weight:bold;fill:#a14114}
+  .grid{stroke:#dce4ec}
+  .curve{fill:none;stroke:#145db4;stroke-width:3.5;stroke-linejoin:round}
+  .guide{stroke:#697f95;stroke-width:1.4;stroke-dasharray:5 4}
+</style>
+<rect width="760" height="318" fill="#fff" rx="8"/>
+<text x="28" y="30" text-anchor="start" class="axis">Prior density</text>
+<path d="M38.75 211.14 C47.5 210.91 56.25 210.59 65 210.12 C73.75 209.65 82.5 209.03 91.25 208.15 C100 207.26 108.75 206.12 117.5 204.57 C126.25 203.03 135 201.08 143.75 198.55 C152.5 196.03 161.25 192.94 170 189.13 C178.75 185.32 187.5 180.78 196.25 175.45 C205 170.12 213.75 163.99 222.5 157.13 C231.25 150.28 240 142.69 248.75 134.63 C257.5 126.57 266.25 118.04 275 109.5 C283.75 100.95 292.5 92.41 301.25 84.43 C310 76.46 318.75 69.07 327.5 62.86 C336.25 56.64 345 51.61 353.75 48.2 C362.5 44.79 371.25 43 380 43 C388.75 43 397.5 44.79 406.25 48.2 C415 51.61 423.75 56.64 432.5 62.86 C441.25 69.07 450 76.46 458.75 84.43 C467.5 92.41 476.25 100.95 485 109.5 C493.75 118.04 502.5 126.57 511.25 134.63 C520 142.69 528.75 150.28 537.5 157.13 C546.25 163.99 555 170.12 563.75 175.45 C572.5 180.78 581.25 185.32 590 189.13 C598.75 192.94 607.5 196.03 616.25 198.55 C625 201.08 633.75 203.03 642.5 204.57 C651.25 206.12 660 207.26 668.75 208.15 C677.5 209.03 686.25 209.65 695 210.12 C703.75 210.59 712.5 210.91 721.25 211.14 V212 H38.75 Z" fill="#eff3f8"/>
+<path d="M275 109.5 C283.75 100.95 292.5 92.41 301.25 84.43 C310 76.46 318.75 69.07 327.5 62.86 C336.25 56.64 345 51.61 353.75 48.2 C362.5 44.79 371.25 43 380 43 C388.75 43 397.5 44.79 406.25 48.2 C415 51.61 423.75 56.64 432.5 62.86 C441.25 69.07 450 76.46 458.75 84.43 C467.5 92.41 476.25 100.95 485 109.5 V212 H275 Z" fill="#cfe6ff"/>
+<path d="M275 109.5V212" class="guide"/>
+<path d="M485 109.5V212" class="guide"/>
+<path d="M38.75 211.14 C47.5 210.91 56.25 210.59 65 210.12 C73.75 209.65 82.5 209.03 91.25 208.15 C100 207.26 108.75 206.12 117.5 204.57 C126.25 203.03 135 201.08 143.75 198.55 C152.5 196.03 161.25 192.94 170 189.13 C178.75 185.32 187.5 180.78 196.25 175.45 C205 170.12 213.75 163.99 222.5 157.13 C231.25 150.28 240 142.69 248.75 134.63 C257.5 126.57 266.25 118.04 275 109.5 C283.75 100.95 292.5 92.41 301.25 84.43 C310 76.46 318.75 69.07 327.5 62.86 C336.25 56.64 345 51.61 353.75 48.2 C362.5 44.79 371.25 43 380 43 C388.75 43 397.5 44.79 406.25 48.2 C415 51.61 423.75 56.64 432.5 62.86 C441.25 69.07 450 76.46 458.75 84.43 C467.5 92.41 476.25 100.95 485 109.5 C493.75 118.04 502.5 126.57 511.25 134.63 C520 142.69 528.75 150.28 537.5 157.13 C546.25 163.99 555 170.12 563.75 175.45 C572.5 180.78 581.25 185.32 590 189.13 C598.75 192.94 607.5 196.03 616.25 198.55 C625 201.08 633.75 203.03 642.5 204.57 C651.25 206.12 660 207.26 668.75 208.15 C677.5 209.03 686.25 209.65 695 210.12 C703.75 210.59 712.5 210.91 721.25 211.14" class="curve"/>
+<path d="M38.75 212H721.25" stroke="#92a4ba"/>
+<text x="65" y="239" text-anchor="middle" class="axis">−0.36</text>
+<text x="65" y="262" text-anchor="middle">−3σ</text>
+<text x="170" y="239" text-anchor="middle" class="axis">−0.24</text>
+<text x="170" y="262" text-anchor="middle">−2σ</text>
+<text x="275" y="239" text-anchor="middle" class="axis">−0.12</text>
+<text x="275" y="262" text-anchor="middle">−σ</text>
+<text x="380" y="239" text-anchor="middle" class="axis">0</text>
+<text x="380" y="262" text-anchor="middle">μ</text>
+<text x="485" y="239" text-anchor="middle" class="axis">+0.12</text>
+<text x="485" y="262" text-anchor="middle">+σ</text>
+<text x="590" y="239" text-anchor="middle" class="axis">+0.24</text>
+<text x="590" y="262" text-anchor="middle">+2σ</text>
+<text x="695" y="239" text-anchor="middle" class="axis">+0.36</text>
+<text x="695" y="262" text-anchor="middle">+3σ</text>
+<text x="380" y="142" text-anchor="middle" class="label">68.3%</text>
+<text x="380" y="168" text-anchor="middle" class="axis">within 1σ</text>
+<text x="380" y="301" text-anchor="middle" class="axis">Champion rating (logits)</text>
+</svg>

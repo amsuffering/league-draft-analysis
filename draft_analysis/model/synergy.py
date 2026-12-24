@@ -1,8 +1,7 @@
 """Team synergy of any size (2-5 champions) from learned champion-role embeddings, on top of draft model v1.
 
-Why embeddings: one term per pair already failed (design_notes "Same-team synergy pairs": median 4 pro games per
-pair), and almost every 3-5 champion set is unique. Instead each champion-role gets a small learned vector, and
-a team's synergy is a learned function of its five vectors, so a rare combination borrows from what its
+Why embeddings: one term per pair already failed (draft_model --syn-sd: median 4 pro games per pair), and
+almost every 3-5 champion set is unique. Instead each champion-role gets a small learned vector, and a team's synergy is a learned function of its five vectors, so a rare combination borrows from what its
 champions' traits did in other games.
 
     synergy(team) = g(sum of the 5 vectors) - sum of g(each vector alone),   g = small neural net

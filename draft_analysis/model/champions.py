@@ -160,7 +160,9 @@ def presence(games, half_life_days):
 
 
 ROLE_SHARE_BINS = (0.05, 0.2, 0.5)  # off-role, occasional flex, regular flex; 0.5+ is the champion's main role
-NEW_CHAMPION = 3.0  # fewer recency-weighted pro picks than this, in any role: no role history to speak of
+# Fewer recency-weighted pro picks than this, in any role: no role history to speak of. Judgment, untested, and a cliff:
+# slipping under it with no new games cost Janna sup ~1 win% point at once. Try a gradual version when touching this.
+NEW_CHAMPION = 3.0
 
 
 def role_share(games, half_life_days):

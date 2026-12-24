@@ -18,7 +18,7 @@ Model, fit by MAP (the most likely ratings given the games and the priors):
   a per-champion, per-role, per-year term takes the lane advantage that comes from the champion (lane bullies),
   so a player's rating doesn't absorb their champion pool.
 
-What the data can and can't determine (design_notes.md): team strength and league levels are well determined.
+What the data can and can't determine: team strength and league levels are well determined.
 An individual's rating has a posterior sd of ~300 points from wins alone and ~160 with lane stats, and role
 levels aren't identified at all (every team fields one player per role), so players are only ranked within role.
 

@@ -7,7 +7,7 @@ import pytest
 
 from draft_analysis.data.ingest import ROLES
 from draft_analysis.engine import endgame
-from draft_analysis.engine.endgame import Draft, exact, final_roles, solve
+from draft_analysis.engine.endgame import Draft, exact, final_roles, minimax, solve
 from draft_analysis.engine.scorer import PENALTY, Scorer
 
 
@@ -81,6 +81,18 @@ def test_without_pairs_it_equals_the_additive_solver(monkeypatch):
         b, y = exact(sc, d)
         monkeypatch.undo()
         assert (a == b).all() and np.allclose(z, y, atol=1e-5)
+
+
+@pytest.mark.parametrize("seed", range(4))
+def test_minimax_pruning_is_exact_without_pairs(seed):
+    """Four champions per role are enough: with at most 3 other picks to come, a better one is always left."""
+    rng = np.random.default_rng(seed)
+    sc = make_scorer(rng, 40)
+    sc.lane = None
+    order = [int(c) for c in rng.permutation(40)]
+    d = Draft("blue", {"red": order[:3], "blue": order[3:6]}, set())
+    (a, z, _), (b, y) = minimax(sc, d), exact(sc, d)
+    assert (a == b).all() and np.allclose(z, y)
 
 
 @pytest.mark.parametrize("seed", range(4))
