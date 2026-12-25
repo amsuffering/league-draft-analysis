@@ -43,30 +43,39 @@ OFFROLE = 90.0  # role-share half-life in days (90 and 365 tied in tuning)
 
 
 def fit_path(cut, pairs=False):
-    return STRENGTH_DIR / f"fit_{cut or 'all'}{'_pairs' if pairs else ''}.npz"
+    return STRENGTH_DIR / f"fit_{cut or 'all'}{'_themes' if pairs else ''}.npz"
 
 
 def fit(cuts, pairs=False):
     """Fit the v1 draft model on games before each cut (None = all games), warm-starting each from the last.
     Saves each fit, with the model's own predict_draft and off-role part for every game (for the scorer
-    consistency check). pairs: with the SoloQ lane counters and duos (soloq_pairs.py), whose learned weight is saved too."""
+    consistency check). pairs: with the SoloQ lane counters and duos (soloq_pairs.py) and the themes (soloq_themes.py, every
+    game valued with the cut's table), whose learned weights are saved too. They're fitted together with the strengths, so a
+    champion that pros mostly pick into good spots doesn't get those in its rating as well."""
     from draft_analysis.model.draft_model import model_kwargs, setup
+    from draft_analysis.model.soloq_themes import load_themes, theme_values
     from draft_analysis.ratings.joint_ratings import Model
 
     ctx = setup()
     games = ctx[0]
-    model = Model(*ctx[1:4], **model_kwargs(ctx, SIGMA, REVERT, offrole=OFFROLE, pairs=int(pairs)))
+    kwargs = model_kwargs(ctx, SIGMA, REVERT, offrole=OFFROLE, pairs=int(pairs))
+    model = None
     STRENGTH_DIR.mkdir(parents=True, exist_ok=True)
     for cut in sorted(cuts, key=lambda c: c or "9999"):
         n = len(games) if cut is None else int(np.searchsorted(games.date.to_numpy(), np.datetime64(cut)))
+        if pairs or model is None:
+            last = model
+            themes = [(theme_values(games, load_themes(cut))[:, None], 1.0)] if pairs else []
+            model = Model(*ctx[1:4], **kwargs | {"extra": kwargs["extra"] + themes})
+            model.theta = last.theta if last else model.theta
         model.fit(n)
         cs = model.cs
-        w = model.theta[model.draft0 + cs.S:-1]  # the role-share bins' weights, then the pairs' one
-        w, pair_w = (w[:-1], w[-1]) if pairs else (w, 0.0)
-        np.savez(fit_path(cut, pairs), pair_w=pair_w, strength=model.theta[model.draft0:model.draft0 + cs.S], side=model.side, offrole_w=w,
+        w = model.theta[model.draft0 + cs.S:-1]  # the role-share bins' weights, then the pairs' and the themes' one
+        w, (pair_w, theme_w) = (w[:-2], w[-2:]) if pairs else (w, (0.0, 0.0))
+        np.savez(fit_path(cut, pairs), pair_w=pair_w, theme_w=theme_w, strength=model.theta[model.draft0:model.draft0 + cs.S], side=model.side, offrole_w=w,
                  p_train=1 / (1 + np.exp(-(model.A[:n] @ model.theta))), n_train=n,
                  draft_pred=model.predict_draft(np.arange(len(games))), offrole_pred=model.X[:, :len(w)] @ w)
-        print(f"fit before {cut or 'end'}: {n} games, side {model.side:+.3f}, off-role weights {np.round(w, 3)}" + (f", pair weight {pair_w:.2f}" if pairs else ""))
+        print(f"fit before {cut or 'end'}: {n} games, side {model.side:+.3f}, off-role weights {np.round(w, 3)}" + (f", weight of pairs {pair_w:.2f}, themes {theme_w:.2f}" if pairs else ""))
 
 
 def load_fit(cut, pairs=False):
@@ -186,30 +195,10 @@ def soloq_share(names, cut, days=90, least=200):
     return np.where(total >= least, n / np.maximum(total, 1), 0)
 
 
-def theme_weight(cut=None):
-    """What pro games before `cut` say the themes (soloq_themes.py) count, as in the 2026 test: all of them valued with the
-    cut's own table, on top of the model's walk-forward predictions. The first use of a new games.parquet takes minutes."""
-    from draft_analysis.model.draft_model import cached_walk, setup
-    from draft_analysis.model.soloq_themes import learn_weight, load_themes, theme_values, themes_path
-    from draft_analysis.ratings.baseline import WARMUP_END
-
-    path = STRENGTH_DIR / f"themes_{themes_path(cut).parent.name}_{cut or 'all'}.npz"
-    if not path.exists():
-        if "walk" not in _CACHE:
-            ctx = setup()
-            _CACHE["walk"] = ctx[0], np.nan_to_num(cached_walk(ctx, SIGMA, REVERT, 0, "D", pairs=1))
-        games, (diff, draft, side) = _CACHE["walk"]
-        past = ((games.date >= WARMUP_END) & (games.date < (cut or "2100"))).to_numpy()
-        x = theme_values(games[past], load_themes(cut))
-        STRENGTH_DIR.mkdir(parents=True, exist_ok=True)
-        np.savez(path, weight=learn_weight(x, games.blue_win.to_numpy(float)[past], diff[past], (draft + side)[past]))
-    return float(np.load(path)["weight"])
-
-
 def load_pairs(cut=None):
     """SoloQ pair table (soloq_pairs.py) from SoloQ games before `cut`, times the weight pro games gave it, and the themes
     (soloq_themes.py: kinds "against" and "beside") times theirs. The lane pull from the same file is part of a lane's or
-    duo's value, and shown apart in the column pull. sd: the fit's uncertainty from the pair's number of games
+    duo's value. sd: the fit's uncertainty from the pair's number of games
     (each tells p(1 - p) ~ 1/4) and its prior, on the same scale; not known for themes."""
     from draft_analysis.model.soloq_pairs import FIRST_MONTH, SDS, fit_tables, table_path
     from draft_analysis.model.soloq_themes import load_themes
@@ -220,14 +209,13 @@ def load_pairs(cut=None):
         fit_tables([cut])
     t = pd.read_parquet(table_path(cut))
     load_fit(cut, pairs=True)
-    w = float(np.load(fit_path(cut, pairs=True))["pair_w"])
+    w, theme_w = (float(np.load(fit_path(cut, pairs=True))[k]) for k in ("pair_w", "theme_w"))
     prior = np.where(t.kind == "duo", SDS["duo"], SDS["lane"])
     t = t.assign(value=t.value * w, sd=w / np.sqrt(t.games / 4 + 1 / prior ** 2))
     themes = load_themes(cut)
-    themes["value"] *= theme_weight(cut)
-    t = t.merge(themes.rename(columns={"value": "pull"}), on=["kind", "a", "b"], how="left")
-    t["value"] += t.pull
-    return pd.concat([t, themes[themes.kind.isin(["against", "beside"])].assign(games=0, sd=0.0, pull=0.0)], ignore_index=True)
+    themes["value"] *= theme_w
+    t["value"] += t.merge(themes.rename(columns={"value": "pull"}), on=["kind", "a", "b"], how="left").pull
+    return pd.concat([t, themes[themes.kind.isin(["against", "beside"])].assign(games=0, sd=0.0)], ignore_index=True)
 
 
 def load_table(cut=None, patch=None, games=None, pairs=False):
@@ -236,7 +224,7 @@ def load_table(cut=None, patch=None, games=None, pairs=False):
     third value: Scorer(*load_table(..., pairs=True)). The table then also has each role's SoloQ share (soloq_share)."""
     games = pd.read_parquet(PROCESSED_DIR / "games.parquet") if games is None else games
     patch = patch or patch_order(games)[-1]
-    path = STRENGTH_DIR / f"table_{cut or 'all'}_{patch}{'_pairs' if pairs else ''}.parquet"
+    path = STRENGTH_DIR / f"table_{cut or 'all'}_{patch}{'_themes' if pairs else ''}.parquet"
     strength, side, p_train, n_train, offrole_w = load_fit(cut, pairs)
     extra = (load_pairs(cut),) if pairs else ()
     end = cut or games.date.max() + pd.Timedelta(days=1)

@@ -195,7 +195,7 @@ Most pairs have too few games to judge on their own. Champions that beat, lose t
 
 Themes also help with rare lane matchups. When a matchup has few SoloQ games, the tool used to assume that it is close to even. Now it leans towards what the two champions' themes suggest. The more games the matchup has, the less this matters.
 
-The pro games then set one weight for the whole term. Across 2026 it runs from 0.75 to 0.84, so pro results support most of the SoloQ size. The search adds the themes with every teammate and enemy to a champion's value.
+The pro games then set one weight for the whole term, in the same fit as the champion ratings. That way a champion that pros mostly pick into good spots doesn't get those spots counted in its rating too. Across 2026 the weight runs from 0.98 to 1.08, so pro results support the full SoloQ size. The search adds the themes with every teammate and enemy to a champion's value.
 
 ## How the assistant chooses a move
 
@@ -232,7 +232,7 @@ All three lines end with Tristana bot against Kalista. Only the TES jungler chan
 | Second bans | Searches to the end using about 40 champions. | Widening the pool changed the score by 0.06 percentage points on average over 40 positions. |
 | Last four picks | Solves for the best replies over all legal champions and eligible roles. | Exact under the model's assumptions. |
 
-Early in the draft, the search stops after two moves or at the second bans, whichever comes first. It scores the picks so far, values each open role at the average of its four best remaining options and accounts for who gets to pick them first.
+Early in the draft, the search stops after two moves (three at the last two bans of the first phase) or at the second bans, whichever comes first. It scores the picks so far, values each open role at the average of its four best remaining options and accounts for who gets to pick them first.
 
 After all ten picks, the last-pick team can respond to the opponent's role assignments. Fearless lockouts count as extra bans. The search values only the current game.
 

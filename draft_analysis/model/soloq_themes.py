@@ -14,7 +14,8 @@ Lane pull: soloq_pairs shrinks a lane matchup or bot-sup duo with few games towa
 land, so the tables also hold what to add to it: towards a multiple of the pair's theme value (1.2-1.8 in lanes, 0.3-0.4 for
 duos, learned per role), less the more games the pair has. Its gain on 2025 pro games is small and not proof (design_notes.md).
 
-Pro games decide how much it all counts: one weight on top of the current model (learn_weight).
+Pro games decide how much it all counts: one weight, fitted together with the champion ratings (strength_table.fit).
+learn_weight fits it on top of finished ratings instead, as in the 2026 test.
 
 The first version (soft=True) dropped every pattern that random results could make. It is the one tested on 2026
 (tests/test_results.py), and its tables are still made, to compare the two on the games after baseline.TEST_END. The
@@ -164,7 +165,7 @@ def fit_tables(cuts, procs=4):
 def load_themes(cut=None):
     """Tables from SoloQ games before `cut` (None = all), without the weight. Empty before the first SoloQ month."""
     if cut and cut < FIRST_MONTH:
-        return pd.DataFrame({"kind": [], "a": [], "b": [], "value": []})
+        return pd.DataFrame({"kind": [], "a": [], "b": [], "value": []}).astype({"kind": str, "a": str, "b": str})
     if not themes_path(cut).exists():
         fit_tables([cut])
     return pd.read_parquet(themes_path(cut))

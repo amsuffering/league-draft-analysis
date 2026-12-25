@@ -148,6 +148,13 @@ In the tool on 2026-12-24 (`soloq_themes.py`, `Scorer.themes`), replaced the sam
 - The fit doesn't settle on one exact answer. Four times as many steps move a pair by about 0.1 win% points at most in the usual case, more with the little data of early 2025 (teammates in May 2025: correlation 0.82), with no change in what it predicts on later SoloQ games. So don't read much into 0.1 points on a single pair.
 - In the tool, against the first version, on 60 real 2026 drafts (picks only): the win chance moves by 1.0 points on average and 4.0 at most, the best pick changes in 38% of the first six picks and 43% of the last four, and pros' picks rank 17th and 32nd (before: 18th and 32nd). Speed is the same. The shortlist for second bans costs 0.13 points on average and 0.4 at most over 24 states (first version, same states: 0.10 and 0.5).
 
+**Ratings and themes fitted together, 2026-12-24** (`data/theme_ratings/`, rule written first: keep it if 2025 predictions don't get worse). Themes used to be added on top of finished ratings, so a champion that pros mostly pick into good spots got them twice. Now the theme value is one more column of the pro fit, as lanes and duos are, with every game valued by the month's own table.
+
+- April to December 2025, 7,767 games, weekly refits for both: 0.60398 → 0.60381, +0.00018 [−0.00021, 0.00056]. Passes the rule, but isn't proof of a gain. (Daily refits give lower numbers: 0.6011 for the version before.) Not scored on 2026.
+- The themes' weight rises from 0.86 to 1.09 in December 2025, and is 0.99 on all games: counting them twice had held it down.
+- Ratings move by 0.2 points typically. Taliyah mid drops most (−1.0). Jhin, Galio mid and Nocturne rise most (+0.6).
+- Side effect: the first phase's win% jumped by over 2 points in 26% of drafts (8% before), at the last two bans, where the search never saw the enemy answer the first pick. Looking one move further there brings it back to 8% (120 other drafts; `search.LAST_BANS`).
+
 ## Plan for the reserved games
 
 Written 2026-12-23, before anyone looked at a result from `TEST_END` on. Open them once, on Arvind's word, with at least 5,000 games (about half a year). Fits are monthly and frozen, before the games they predict. Nothing is tuned on these games.

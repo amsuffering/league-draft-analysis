@@ -14,7 +14,7 @@ tests/test_search.py checks it against brute force. The pool is the only approxi
 real states by 0.06 win% points on average, 0.6 at most (with themes, the value of 24 states: 0.13, 0.4 at most).
 
 Phase 1 (bans and picks 1-6) is too deep for that, so it's searched like a chess engine: shallow() tries the ROOT most
-promising moves and the enemy's WIDTH most promising replies, and position_value() judges the result directly: the
+promising moves and the enemy's WIDTH most promising replies (one move more at LAST_BANS), and position_value() judges the result directly: the
 picks so far, the best champions still there for the open roles, and who picks next. Until 2026-12-23 each move was
 judged by one greedy play-out to the endgame instead. One bad pick somewhere in it moved the value by several points,
 so the values jumped by 2.1 points per step along the search's own best moves, where they should stay flat.
@@ -47,6 +47,10 @@ ORDER = ([("F", "ban"), ("S", "ban")] * 3 + [("F", "pick"), ("S", "pick"), ("S",
 PHASE2_BANS, ENDGAME_START = 12, 16  # positions in ORDER
 PASS = -1  # a ban that removes nothing that matters (or a missed ban)
 DEPTH, WIDTH, ROOT = 2, 12, 20  # phase-1 search: moves looked ahead, replies tried, moves tried (see calibrate)
+# The last two bans look one move further, so they see the enemy answer the first pick. Without it the value dropped by ~1.3 points at
+# these bans once matchups and themes counted in full, and 26% of drafts had a step over 2 points (7% with it). Judged one move
+# deeper still, choices gain +0.23 ± 0.12 points at ban 5 and -0.09 ± 0.12 at ban 6 (80 real 2026 drafts). At most ~0.7 s.
+LAST_BANS = (4, 5)
 PAR = 4  # position_value: an open role is worth the mean of this many best champions left
 POOL, COUNTERS, REPLIES, DUOS = 6, 14, 2, 10  # champions considered from the phase-2 bans on (see pool and check)
 WIDE_POOL = dict(n=12, counters=16, replies=3, duos=25)
@@ -392,10 +396,15 @@ def shallow_candidates(scorer, st, width):
     return top + ([PASS] if kind == "ban" else [])
 
 
-def shallow_moves(scorer, st, depth=DEPTH, width=WIDTH, root=ROOT):
-    """Values of the `root` best greedy candidates at the current decision, each searched `depth` - 1 deeper."""
-    moves = shallow_candidates(scorer, st, root)
-    return np.array(moves), np.array([shallow(scorer, st.after(c), depth - 1, width) for c in moves])
+def value_after(scorer, st, champ):
+    """Blue win logit of a phase-1 state after this move (PASS = no ban), searched as deep as the suggestions are."""
+    return shallow(scorer, st.after(champ), DEPTH - 1 + (st.step in LAST_BANS), WIDTH)
+
+
+def shallow_moves(scorer, st):
+    """Values of the ROOT best greedy candidates at the current decision."""
+    moves = shallow_candidates(scorer, st, ROOT)
+    return np.array(moves), np.array([value_after(scorer, st, c) for c in moves])
 
 
 def move_values(scorer, st):
@@ -576,7 +585,7 @@ def _validate_game(g):
             elif step >= PHASE2_BANS:  # outside the exact candidates: same as no ban
                 pa = p[list(moves).index(PASS)]
             else:
-                pa = win_prob(shallow(sc, st.after(actual), DEPTH - 1, WIDTH), side)
+                pa = win_prob(value_after(sc, st, actual), side)
             out.append((g, step, side, kind, int((p > pa + 1e-12).sum()) + 1, p.max() - pa, actual == PASS))
     return out
 
@@ -653,7 +662,7 @@ def example(index=None, top=3):
         elif kind == "ban" and step >= PHASE2_BANS:
             pa = p[list(moves).index(PASS)]
         else:
-            pa = win_prob(shallow(sc, st.after(actual), DEPTH - 1, WIDTH), side) if step < ENDGAME_START else np.nan
+            pa = win_prob(value_after(sc, st, actual), side) if step < ENDGAME_START else np.nan
         order = np.argsort(-p, kind="stable")[:top]
         print(f"{step + 1:2d}. {side:4s} {kind:4s}  actual {name(actual):14s} {100 * pa:5.1f}%  |  best: "
               + ", ".join(f"{name(int(moves[i]))} {100 * p[i]:.1f}%" for i in order))

@@ -76,13 +76,12 @@ def month_drafts(games, sc):
 
 @pytest.mark.parametrize("pairs", [False, True])
 def test_tool_scores_drafts_like_the_model(games, pairs):
-    """Raw table (+ pairs) = the fitted model's draft part + side, on games after the fit. The off-role part is left
+    """Raw table (+ pairs and themes) = the fitted model's draft part + side, on games after the fit. The off-role part is left
     out: the table takes role shares at the cut, the model at each game's day (`endgame validate` reports that gap)."""
     if not fit_path(CUT, pairs).exists():
         pytest.skip("fit not cached")
     f = np.load(fit_path(CUT, pairs))
     t, side, *extra = load_table(CUT, PATCH, games, pairs=pairs)
-    extra = [p[~p.kind.isin(["against", "beside"])].assign(value=p.value - p.pull) for p in extra]  # the themes are added on top of the fit
     sc = Scorer(t.assign(strength=t.chain), side, *extra, kappa=0, scale=(1, 1))
     rows, blue, red = month_drafts(games, sc)
     assert len(rows) > 200
