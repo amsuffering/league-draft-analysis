@@ -115,7 +115,22 @@ Arvind, 2026-12-24: champions stand for themes that follow from their kits (Vayn
 
 On 2026, teammate pairs alone give +0.0007 [0.0003, 0.0012] and enemy pairs alone +0.0005 [0.0000, 0.0010]; three shuffled controls −0.0001 to 0.0000. The weight is 0.94 to 1.16, so pro games show the full SoloQ size. The embeddings test on 2025 (table above) probably failed for lack of SoloQ data: 2 patterns against enemies stood out from noise in April 2025, 14 in October 2026. This used up 2026 for this idea: any redesign waits for the reserved games.
 
-In the tool since 2026-12-24 (`soloq_themes.py`, `Scorer.themes`). A theme value doesn't depend on roles, so search counts it for every pair and takes it out of the lane and bot-sup tables. That keeps the endgame exact. Not tried: values per role pair, or a whole-team part on top (a separate thread works on both in `data/themes_next/`). Saved blind-review keys describe the tool before themes. On 60 real 2026 drafts the best pick changed in 53% of the first six picks and 58% of the last four. The tool agrees with pros no more than before (their pick ranks 18th against 19th, and 32nd both times). Search time is still under 0.1 s for a typical pick.
+In the tool since 2026-12-24 (`soloq_themes.py`, `Scorer.themes`). A theme value doesn't depend on roles, so search counts it for every pair and takes it out of the lane and bot-sup tables. That keeps the endgame exact. Saved blind-review keys describe the tool before themes. On 60 real 2026 drafts the best pick changed in 53% of the first six picks and 58% of the last four. The tool agrees with pros no more than before (their pick ranks 18th against 19th, and 32nd both times). Search time is still under 0.1 s for a typical pick.
+
+**Improving the soft themes** (`data/themes_next/`, 2026-12-24, rules written first; not in the tool, Arvind decides). Gains in log loss on the last 20% of SoloQ games, which were looked at twice. Settings were chosen on the 60–80% slice with the base refit on the first 60%: about 600 settings on pair sums, 25 whole-team variants, and more in the clustering study.
+
+| step | later SoloQ games | pro 2024–25, weight on the new part (not walk-forward, ± one standard error) | verdict |
+|---|---|---|---|
+| **Pooled+**: noise-aware low-rank fit (24 patterns, no hard cut) and a free value per pair (sd 0.015 against, 0.01 beside), over soft themes | +0.00058 [0.00050, 0.00066] | +0.74 ± 0.24 | recommended, same table shape |
+| **Lane pull**: lane values shrink towards 1.2–1.8 × the theme value, over the step before | +0.00019 [0.00014, 0.00023] | +0.67 ± 0.51 | optional: pro games can't tell |
+| Values by role, over pooled+ | +0.00022 [0.00018, 0.00027] | +0.09 ± 0.40 | not now: small, and the exact solver relies on themes not depending on roles |
+| Whole team: 68 curves and products of 8 measured team totals, over pooled+ | +0.00031 [0.00024, 0.00038] | +0.43 ± 0.30 | not now: SoloQ only, the third time pro games don't confirm it. Networks on the five champions add nothing on top of the totals |
+| Kit traits and co-picks as prior for the patterns, over pooled+ | +0.00009 [0.00004, 0.00014] | not run | no: under its 0.0001 bar |
+
+- Walk-forward April to December 2025, over soft themes: pooled+ +0.00041 [−0.00005, 0.00089], which includes 0; role + lane pull +0.00062 [0.00005, 0.00119]; with the whole-team part +0.00035 [−0.00029, 0.00097]. Shuffled champions gain nothing.
+- Why soft themes were beaten: the sign-flipped null puts back noise the base fit had removed, so its edge (27–31) is above the clean one (about 25), and weak patterns below the edge still carry signal.
+- If pooled+ goes in, the 0.5893 in `tests/test_results.py` describes the old tables, and only the reserved games can test the new ones.
+- Clustering (`data/themes_next/clustering/`): groups add nothing to prediction. For labels, 6 groups with some champions left unassigned are reported to agree 0.73 between random halves (no saved log; picked from 84 settings). Don't read that as three times the 0.24 above: that one placed every champion, and this one drops the uncertain ones and uses kit traits, which are the same in both halves. The strongest teammate patterns pair opposites, so a game plan is a different thing from a group.
 
 ## Plan for the reserved games
 
