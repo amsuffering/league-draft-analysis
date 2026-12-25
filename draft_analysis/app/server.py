@@ -8,11 +8,8 @@ every answer is kept, so stepping back is instant.
 - Real drafts use the fit from before the game's month, so the tool never saw the game. Games from baseline.TEST_END
   on are the next test set and aren't offered.
 - Drafting by hand uses the fit on all games and the latest patch, like `search recommend`.
-- The blind review (analysis/blind_review.py) asks for a verdict on two champions before saying which one the tool wanted.
-  So a position's key is only sent once its answer is saved, answers are final, and its game stays out of the pro drafts
-  until then.
 - The first six picks are shown as options in no order, with where each leads instead of how much better it is. They're
-  mostly a choice of style, and the tool's lead there didn't predict Arvind's answers in the blind review.
+  mostly a choice of style, and the tool's lead there didn't predict Arvind's answers in a blind review (design_notes.md).
 - Portraits and classes come from Riot's Data Dragon, downloaded once per game version to data/ddragon/. It has no role
   data, so a champion's roles are the ones the scorer lets it play (Scorer.eligible), from pro games.
 
@@ -25,9 +22,6 @@ JSON API (win = win probability in %, points = win% points near an even game, 25
     GET  /api/game/<row>         one real draft in draft order
     POST /api/evaluate           {"first", "moves", "fearless", "game", "actual"} -> suggestions, how good `actual` is,
                                  and what every champion still available would do ("pool", for the hover card)
-    GET  /api/review             the blind review: reasons to choose from, and which positions are answered
-    GET  /api/review/<id>        one position, with its key once it's answered
-    POST /api/review/<id>        {"choice": champion or "either", "reason", "note"} -> the same, now with the key
 """
 import argparse
 import json
@@ -63,7 +57,6 @@ SIDES = ("blue", "red")
 POINTS = 25.0  # logits -> win% points near 50%
 TOP = 10  # suggestions per decision
 OPTIONS = 8  # early picks shown, without an order. Judgment: enough to cover several roles
-REVIEW = DATA_DIR / "blind_review"
 SOLOQ_SHOWN = 0.08  # display only (the model needs scorer.SOLOQ_SHARE). Judgment: Annie support is 8-15% of her SoloQ games, top 3-8%
 SEARCH = threading.Lock()
 
@@ -157,7 +150,7 @@ def game_row(row):
 
 def find_games(query, limit=100):
     games, words, out = all_games(), query.lower().split(), []
-    rows = np.setdiff1d(replayable(), unreviewed())
+    rows = replayable()
     text = (games.date.dt.strftime("%Y-%m-%d") + " " + games.league + " " + games.patch + " " + games.blue_team.fillna("") + " "
             + games.red_team.fillna("")).iloc[rows].str.lower().to_numpy()
     for row, t in zip(rows[::-1], text[::-1]):
@@ -357,67 +350,6 @@ def evaluate(first, moves, fearless=(), row=None, actual=None, has_actual=False)
     return out | {"seconds": round(time.time() - t, 1)}
 
 
-# --- blind review ---------------------------------------------------------------------------------------
-
-def review_file(name):
-    path = REVIEW / f"{name}.json"
-    return json.loads(path.read_text()) if path.exists() else {}
-
-
-def unreviewed():
-    """Rows of the games whose position still needs an answer: seeing the tool's view of them would spoil it."""
-    answers = review_file("answers")
-    return [k["game"] for i, k in review_file("key").items() if i not in answers]
-
-
-def review():
-    spec, answers = review_file("positions"), review_file("answers")
-    if not spec:
-        raise BadRequest("there is no blind review yet: run python -m draft_analysis.analysis.blind_review")
-    return {"reasons": spec["reasons"], "positions": [{"id": p["id"], "answered": str(p["id"]) in answers} for p in spec["positions"]]}
-
-
-def review_position(i):
-    p = next((p for p in review_file("positions").get("positions", []) if p["id"] == i), None)
-    if p is None:
-        raise BadRequest(f"there is no position {i}")
-    key, answer = review_file("key")[str(i)], review_file("answers").get(str(i))
-    sc = scorer_for(key["game"])
-    st = position(sc, p["first"], p["moves"], p["fearless"])
-    p |= possible_roles(sc, st.picks["blue"], st.picks["red"])
-    for o in p["options"]:  # what else each option could play on this team
-        c = sc.ids([o["champion"]])[0]
-        o |= {k: v[sc.names[c]] for k, v in possible_roles(sc, st.picks[p["side"]] + [c]).items()}
-    # game_row's "game" is the number in the series; its "row" is the key's "game"
-    return p | {"answer": answer, "key": key | game_row(key["game"]) if answer else None}
-
-
-def save_review(i, q):
-    p, reasons = review_position(i), review()["reasons"]
-    choice, reason, note = q.get("choice"), q.get("reason"), str(q.get("note") or "").strip()
-    if p["answer"]:
-        raise BadRequest("this position is already answered")
-    if choice not in ["either", *(o["champion"] for o in p["options"])]:
-        raise BadRequest("choose one of the two champions, or either")
-    if reason not in reasons and not (choice == "either" and reason is None):
-        raise BadRequest("give a reason")
-    if reason == "other" and not note:
-        raise BadRequest("say what the other reason is")
-    answers = review_file("answers") | {str(i): {"choice": choice, "reason": reason, "note": note}}
-    new = REVIEW / "answers.json.new"  # then renamed, so a crash can't lose the earlier answers
-    new.write_text(json.dumps(answers, indent=1))
-    new.replace(REVIEW / "answers.json")
-    return review_position(i)
-
-
-SAVING = threading.Lock()
-
-
-def save_review_request(i, q):
-    with SAVING:
-        return save_review(i, q)
-
-
 _ANSWERS = {}
 
 
@@ -465,10 +397,6 @@ class Handler(BaseHTTPRequestHandler):
             return self.answer(champions)
         if path == "/api/games":
             return self.answer(lambda: find_games(parse_qs(url.query).get("q", [""])[0]))
-        if path == "/api/review":
-            return self.answer(review)
-        if path.startswith("/api/review/") and path.rsplit("/", 1)[1].isdigit():
-            return self.answer(lambda: review_position(int(path.rsplit("/", 1)[1])))
         if path.startswith("/api/game/") and path.rsplit("/", 1)[1].isdigit():
             return self.answer(lambda: one_game(int(path.rsplit("/", 1)[1])))
         if path.startswith("/portraits/"):
@@ -477,11 +405,9 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         body = self.rfile.read(int(self.headers.get("Content-Length", 0)))
-        folder, _, name = self.path.rpartition("/")
-        reviewing = folder == "/api/review" and name.isdigit()
-        if not (reviewing or self.path == "/api/evaluate") or not self.headers.get("Content-Type", "").startswith("application/json"):
+        if self.path != "/api/evaluate" or not self.headers.get("Content-Type", "").startswith("application/json"):
             return self.send(404, b"not found", "text/plain")
-        self.answer(lambda: save_review_request(int(name), json.loads(body)) if reviewing else evaluate_request(json.loads(body)))
+        self.answer(lambda: evaluate_request(json.loads(body)))
 
     def log_message(self, *args):
         pass

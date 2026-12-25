@@ -41,9 +41,6 @@ function icon(name, size=18) {
   return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" aria-hidden="true" ${style}><path d="${glyphs[name] || paths[name]}"/></svg>`;
 }
 document.querySelectorAll('[data-icon]').forEach(el => el.innerHTML = icon(el.dataset.icon));
-for (const [action, name] of [['pro','trophy'], ['own','swords'], ['review','hidden']]) {
-  $(`[data-do="${action}"]`).insertAdjacentHTML('afterbegin', icon(name));
-}
 
 let catalog, champions, pro, branch, draft;
 let own = {first:'blue', fearless:[], moves:[], step:0};
@@ -92,7 +89,7 @@ function requestKey(i, compare=replay()) {
 }
 const answer = (i=step()) => cache.get(requestKey(i));
 async function evaluate() {
-  if (busy || draft.review) return;  // a blind review must not show or fetch the tool's view
+  if (busy) return;
   const i = step();
   const queue = [i];
   if (i < draft.moves.length) queue.push(i+1);
@@ -130,14 +127,8 @@ function setDraft(next, i=next.step) {
   started = Date.now();
   renderHeader();
   renderTransport();
-  $('main').classList.toggle('reviewing', !!draft.review);
-  if (draft.review) {
-    hideTip();
-    renderReview();
-  } else {
-    renderResults();
-    renderPool();
-  }
+  renderResults();
+  renderPool();
   $('#announce').textContent = done() ? 'Draft complete' :
     `Step ${i+1}. ${cap(current().side)} ${current().kind}.`;
   evaluate();
@@ -161,26 +152,22 @@ function play(name) {
 
 function renderHeader() {
   const manual = draft === own;
-  $('[data-do="pro"]').setAttribute('aria-pressed', !manual && !draft.review);
-  $('[data-do="review"]').setAttribute('aria-pressed', !!draft.review);
-  $('[data-do="own"]').setAttribute('aria-pressed', manual);
-  $('#context').innerHTML = draft.review ? `
-    <span>Patch ${safe(draft.review.patch)}</span><span class="divider"></span>
-    <b>${review.positions.filter(p=>p.answered).length} of ${review.positions.length} answered</b>` : manual ? `
+  $('#context').innerHTML = manual ? `
     <span>Patch ${safe(catalog.patch)}</span><span class="divider"></span>
     First pick <div class="switch">${['blue','red'].map(s =>
       `<button data-do="first" data-val="${s}" class="${s}" aria-pressed="${draft.first === s}" ${disabled(draft.moves.length)}>${cap(s)}</button>`).join('')}</div>
-    <button class="btn" data-do="reset" ${disabled(!own.moves.length)}>${icon('reset',16)}Reset</button>` :
+    <button class="btn" data-do="reset" ${disabled(!own.moves.length)}>${icon('reset',16)}Reset</button>
+    <button class="btn" data-do="find">${icon('trophy',16)}Load pro draft</button>` :
     `<b>${league(pro)}</b><span>Game ${pro.game}</span><span class="divider"></span>
     <span>${dateText(pro.date)}</span><span>Patch ${safe(pro.patch)}</span>
-    <button class="btn" data-do="find">${icon('search',17)}Find game</button>`;
+    <button class="btn" data-do="find">${icon('trophy',16)}Load another</button>
+    <button class="btn" data-do="unload" title="Go back to your own draft">${icon('x',16)}Close</button>`;
 }
 function turnLabel({i,side,kind,number}) {
   const played = i < step() || (replay() && i === step() && visible());
   return `Step ${i+1}, ${side} ${kind} ${number}` + (played ? ', ' + (draft.moves[i] || 'no ban') : '');
 }
 function renderTransport() {
-  if (draft.review) return renderReviewTransport();
   const i = step(), t = current(), manual = !replay();
   const jump = (to, glyph, name, cls='', content=icon(glyph)) =>
     `<button class="btn ${cls}" data-do="go" data-val="${to}" ${titleAttr(name)}
@@ -211,7 +198,7 @@ function lineupEntry(name) {
   }
 }
 // A flex pick has several until its team settles them; a complete draft has one each.
-const possibleRoles = (name, a) => (draft.review || answer())?.possible_roles?.[name] || (a ? [a.role] : []);
+const possibleRoles = (name, a) => answer()?.possible_roles?.[name] || (a ? [a.role] : []);
 const roleTags = list => list.length===5 ? 'Any role' :  // no pro games to tell from
   list.map(r=>`<span title="${roles[r]}">${icon(r,13)}${list.length<3?roles[r]:''}</span>`).join('');
 // Roles played in SoloQ that the tool doesn't allow
@@ -221,14 +208,14 @@ function slot(t) {
   const {i,code,kind} = t, active = i === step(), past = i < step();
   const name = draft.moves[i], pick = kind === 'pick';
   const a = past && pick && lineupEntry(name);
-  const attrs = `data-do="go" data-val="${i}" ${titleAttr(turnLabel(t))} ${disabled(draft.review || i>draft.moves.length)}`;
+  const attrs = `data-do="go" data-val="${i}" ${titleAttr(turnLabel(t))} ${disabled(i>draft.moves.length)}`;
   if (!pick) return `<button ${attrs} class="ban ${active?'active':''} ${past?name?'taken':'pass':''}">
     ${past ? (name ? picture(name) : 'Pass') : icon('ban',16)}</button>`;
   return `<button ${attrs} class="pick ${active?'active':''} ${past?'taken':''}">
     <b>${code}</b>
     ${past ? `<span class="pick-img">${picture(name)}</span>
       <span class="pick-copy"><strong>${safe(name)}</strong>
-      <small>${roleTags(possibleRoles(name,a)) || '…'}${soloqTags((draft.review || answer())?.soloq_roles?.[name])}${odd(name)?'<em>Odd role</em>':''}</small></span>`
+      <small>${roleTags(possibleRoles(name,a)) || '…'}${soloqTags(answer()?.soloq_roles?.[name])}${odd(name)?'<em>Odd role</em>':''}</small></span>`
       : active ? `<span>${icon('swords',17)}Picking</span>` : icon('crest',27)}
     </button>`;
 }
@@ -567,14 +554,21 @@ function show(title, html, type='') {
   modal.className = type;
   $('#content').innerHTML = html;
   if (!modal.open) modal.showModal();
-  ($('#content input') || $('[data-do="close"]')).focus();
+  ($('#content input:not([type=checkbox])') || $('[data-do="close"]')).focus();
 }
+// The browser remembers whether clicking a suggestion plays it right away instead of showing its details
+const quick = () => localStorage.quick === 'on';
+const quickBox = text => `<label class="quick"><input type="checkbox" id="quick" ${quick()?'checked':''}>${text}</label>`;
+modal.addEventListener('change', e=>{
+  if (e.target.id==='quick') localStorage.quick = e.target.checked?'on':'off';
+});
 function detail(id) {
   const r = answer(), option = id.startsWith('option:') && id.slice(7);
   const a = id==='actual' ? r.actual : option ? {champion:option, ...r.pool[option].roles[0]} :
     Number.isInteger(+id) ? r.suggestions[+id] : lineupEntry(id);
   const fromBoard = a.side != null;
   const side = a.side || (r.kind==='ban'?opposite(r.side):r.side);
+  if (quick() && !fromBoard) return id==='actual' ? go(step()+1) : play(a.champion);
   show(a.champion || 'No ban',`
     ${a.champion ? `<div class="candidate"><span class="photo">${picture(a.champion)}</span>
       ${icon(a.role)}${roles[a.role]} · ${cap(side)}${!fromBoard&&r.kind==='ban'?' (denied)':''} ${label(a)}</div>` : ''}
@@ -592,7 +586,8 @@ function detail(id) {
     ${a.then ? `<p>Best continuation · ${safe(a.then)}</p>`:''}
     ${fromBoard ? '<button data-do="lineup" class="btn">View lineup</button>' :
       `<button class="btn primary" data-do="${id==='actual'?'advance':a.champion?'play':'pass'}" data-val="${safe(a.champion)}">
-        ${id==='actual'?'Next move':(a.champion?(replay()?'Try ':cap(r.kind)+' ')+safe(a.champion):'No ban')}${icon('right',16)}</button>`}`);
+        ${id==='actual'?'Next move':(a.champion?(replay()?'Try ':cap(r.kind)+' ')+safe(a.champion):'No ban')}${icon('right',16)}</button>
+      ${quickBox('Don’t show this again: clicking plays the move right away. To undo, use the info button at the top of the analysis.')}`}`);
 }
 function lineup() {
   const r = answer();
@@ -605,7 +600,7 @@ function lineup() {
 
 let searchId = 0, searchTimer;
 function findGame(query='') {
-  show('Find a game',`<label class="search">${icon('search')}<input type="search" id="query" aria-label="Search games"
+  show('Load a pro draft',`<label class="search">${icon('search')}<input type="search" id="query" aria-label="Search games"
     placeholder="Team, league, date or patch" value="${safe(query)}"></label><div id="games"></div>`,'wide');
   $('#query').oninput = () => searchGames(230);
   searchGames(0);
@@ -662,7 +657,7 @@ function renderLocks() {
     <span>${picture(name)}${pendingLocks.has(name)?icon('lock'):''}</span><div>${safe(name)}</div></button>`).join('');
   $('[data-do="apply"]').textContent = 'Apply ('+pendingLocks.size+')';
 }
-const help = `
+const help = () => `
   <h3>Win% and cost</h3>
   <p>Blue win% assumes equally strong teams and optimal drafting from this position. The table shows win% for the side moving. Cost is the gap from its best evaluated option, in win% points.</p>
   <h3>Early picks</h3>
@@ -677,85 +672,8 @@ const help = `
   <p>Rating, lane matchup, bot–support duo and themes are approximate win% points. Themes are how well a champion fits its other teammates and fares into enemies in other lanes, learned from SoloQ. For bans, the values show what the opponent is denied. Dashes mean unavailable.</p>
   <p><em>low: maybe</em> means little pro data, possibly good. <em>rare lately</em> means pros rarely picked or banned it in that role in the last 90 days.</p>
   <h3>Controls</h3>
-  <p>← and → move through the draft. Press / to search. Hover a portrait for its estimated effect in each role it could play. Choose it to play a different move. Select an analysis row for details.</p>`;
-
-// Blind review: two champions, one the pro's and one the tool's. The server says which only after the answer is saved.
-let review;
-const replies = {};  // unsaved answers, by position
-const pending = () => replies[draft.review.id] ||= {choice:null, reason:null, note:''};
-async function openReview(id) {
-  const seq = ++loadingGame;
-  try {
-    const list = await api('review');
-    id ??= draft?.review?.id ?? (list.positions.find(p=>!p.answered) || list.positions[0]).id;
-    const p = await api('review/'+id);
-    if (seq!==loadingGame) return;
-    review = list;
-    $('#boot').hidden = true;
-    $('main').hidden = false;
-    setDraft({first:p.first, moves:p.moves, fearless:p.fearless, review:p}, p.moves.length);
-  } catch (e) {
-    if (seq===loadingGame) show('Blind review',`<p>${safe(e.message)}</p>`);
-  }
-}
-const reviewIndex = () => review.positions.findIndex(p=>p.id===draft.review.id);
-function renderReviewTransport() {
-  const t = current(), at = reviewIndex(), all = review.positions;
-  const jump = (n, content, cls='') => `<button class="btn ${cls}" data-do="review" data-val="${all[n]?.id}" ${disabled(!all[n])}>${content}</button>`;
-  $('#transport').innerHTML = `
-    <div class="turn"><h1 class="${t.side}">${icon('swords',22)}${cap(t.side)} pick</h1><span>Position ${at+1} of ${all.length}</span></div>
-    <div class="track positions">${all.map((p,n)=>`
-      <button data-do="review" data-val="${p.id}" class="${p.answered?'past':''} ${n===at?'now':''}"
-        ${titleAttr(`Position ${n+1}${p.answered?', answered':''}`)}><i></i></button>`).join('')}</div>
-    <div class="controls">${jump(at-1,icon('back')+'Back')}${jump(at+1,'Next'+icon('next'))}</div>`;
-}
-const complete = r => r.choice && (r.choice==='either' || r.reason && (r.reason!=='other' || r.note.trim()));
-function renderReview() {
-  renderBoard();
-  const p = draft.review, side = current().side, {answer:saved, key} = p, r = saved || pending();
-  const option = o => {
-    const tags = key ? [o.champion===key.real && 'Pro’s pick', o.champion===key.tool && 'Tool’s pick'].filter(Boolean) : [];
-    return `<button class="option" data-do="choose" data-val="${safe(o.champion)}" aria-pressed="${r.choice===o.champion}" ${disabled(saved)}>
-      <span class="photo">${picture(o.champion)}</span>
-      <span class="player"><strong>${safe(o.champion)}</strong><small>${icon(o.role,14)}${roles[o.role]}${o.possible_roles.filter(x=>x!==o.role).map(x=>` or ${roles[x]}`).join('')}${soloqTags(o.soloq_roles)}</small>
-      ${tags.map(t=>`<em>${t}</em>`).join('')}</span></button>`;
-  };
-  const verdict = !key ? '' : r.choice==='either' ? 'You called it too close.' : `You agreed with the ${r.choice===key.tool?'tool':'pro'}.`;
-  const next = review.positions.find((q,n)=>!q.answered && n>reviewIndex()) || review.positions.find(q=>!q.answered);
-  $('#review').innerHTML = `
-    <div class="ask"><h2>Which pick is better for ${cap(side)} here?</h2>
-      <p>One is what the pro picked, the other is what the tool wanted. Judge the draft, not the players.</p></div>
-    <div class="options">${p.options.map(option).join('')}
-      <button class="option either" data-do="choose" data-val="either" aria-pressed="${r.choice==='either'}" ${disabled(saved)}>Too close to call</button></div>
-    ${saved ? `<div class="verdict"><h3>${verdict}</h3>
-      ${r.reason?`<p>Your reason: ${safe(review.reasons[r.reason])}</p>`:''}${r.note?`<p>“${safe(r.note)}”</p>`:''}
-      <p>The tool rates ${safe(key.tool)} ${key.cost.toFixed(1)} win% points above ${safe(key.real)}, and thinks it’s ${Math.min(99,Math.round(100*key.tool_beats_real))}% likely to be the better pick.</p>
-      <p>${league(key)} · ${dateText(key.date)} · ${safe(key.blue)} vs ${safe(key.red)} · Game ${key.game}</p>
-      <div class="controls">${next?`<button class="btn primary" data-do="review" data-val="${next.id}">Next position${icon('next')}</button>`:'<b>All positions answered</b>'}
-        <button class="btn" data-do="inspect" data-val="${key.row}">See the tool’s analysis</button></div></div>` : `
-    <div class="reasons" ${r.choice && r.choice!=='either'?'':'hidden'}><h3>Why?</h3><div role="group" aria-label="Reason">${Object.entries(review.reasons).map(([code,text])=>
-      `<button class="btn" data-do="reason" data-val="${code}" aria-pressed="${r.reason===code}">${safe(cap(text))}</button>`).join('')}</div></div>
-    <textarea id="note" rows="2" aria-label="Note" placeholder="${r.reason==='other' && r.choice!=='either'?'What’s the reason?':'Note (optional)'}">${safe(r.note)}</textarea>
-    <div class="controls"><button class="btn primary" data-do="answer" ${disabled(!complete(r))}>Save and reveal</button><p>Answers are final.</p></div>`}
-    ${p.fearless.length?`<div class="locked"><h3>${icon('lock',15)}Locked out by Fearless <span>${p.fearless.length}</span></h3>
-      <div>${p.fearless.map(n=>`<span class="photo" title="${safe(n)}">${picture(n)}</span>`).join('')}</div></div>`:''}`;
-  if (!saved) $('#note').oninput = e => {
-    r.note = e.target.value;
-    $('[data-do="answer"]').disabled = !complete(r);
-  };
-}
-async function saveReview() {
-  const {id} = draft.review, r = pending();
-  $('[data-do="answer"]').disabled = true;
-  try {
-    await api('review/'+id, JSON.stringify({...r, reason:r.choice==='either'?null:r.reason}));
-    delete replies[id];
-    if (draft.review?.id===id) await openReview(id);
-  } catch (e) {
-    show('Could not save',`<p>${safe(e.message)}</p>`);
-    if (draft.review) renderReview();
-  }
-}
+  <p>← and → move through the draft. Press / to search. Hover a portrait for its estimated effect in each role it could play. Choose it to play a different move. Select an analysis row for details.</p>
+  ${quickBox('Skip the details: clicking an analysis row plays the move right away.')}`;
 
 let loadingGame = 0;
 async function loadGame(row, i=0) {
@@ -767,8 +685,6 @@ async function loadGame(row, i=0) {
     pro = g;
     branch = null;
     modal.close();
-    $('#boot').hidden = true;
-    $('main').hidden = false;
     setDraft(pro,i);
     filterGrid();
   } catch (e) {
@@ -782,15 +698,7 @@ function undo() {
   go(draft.moves.length);
 }
 const actions = {
-  pro:()=>{loadingGame++;pro?setDraft(pro):findGame();}, review:id=>openReview(id && +id),
-  choose:c=>{pending().choice=c;renderReview();}, reason:c=>{pending().reason=c;renderReview();}, answer:saveReview,
-  inspect:row=>loadGame(+row,draft.moves.length), own:()=>{
-    loadingGame++;
-    $('#boot').hidden=true;
-    $('main').hidden=false;
-    setDraft(own);
-    filterGrid();
-  },
+  unload:()=>{loadingGame++;pro=branch=null;setDraft(own);filterGrid();},
   first:s=>{own.first=s;go(0);}, reset:()=>{
     if (!own.moves.length) return;
     show('Reset draft?', '<p>This clears all moves and keeps your Fearless lock-outs.</p><button class="btn primary" data-do="confirm">Reset draft</button>');
@@ -805,7 +713,7 @@ const actions = {
   advance:()=>{modal.close();go(step()+1);},
   blind:()=>{blind=!blind;go(step());}, reveal:()=>{revealed=true;renderTransport();renderResults();},
   retry:()=>{failures.delete(requestKey(step()));go(step());},
-  lineup, detail, help:()=>show('Reading the analysis',help),
+  lineup, detail, help:()=>show('Reading the analysis',help()),
   close:()=>{loadingGame++;modal.close();}, locks,
   lock:n=>{if (pendingLocks.has(n)) pendingLocks.delete(n); else pendingLocks.add(n);renderLocks();},
   unlock:()=>{pendingLocks.clear();renderLocks();},
@@ -828,12 +736,6 @@ document.addEventListener('click', e=>{
 });
 document.addEventListener('keydown', e=>{
   if (modal.open || !draft || e.altKey || e.ctrlKey || e.metaKey) return;
-  if (e.target.matches('textarea')) return;
-  if (draft.review) {
-    const to = review.positions[reviewIndex()+({ArrowRight:1,ArrowLeft:-1}[e.key] || NaN)];
-    if (to) openReview(to.id);
-    return;
-  }
   if (e.target.matches('input,select')) {
     if (e.key==='Escape' && !e.target.value) e.target.blur();
     if (e.key==='Enter' && e.target===$('#filter')) $('#grid button:enabled')?.focus();
@@ -849,8 +751,10 @@ async function boot() {
     champions = new Map(catalog.champions.map(c=>[c.name,c]));
     const classes = [...new Set(catalog.champions.flatMap(c=>c.classes))].sort();
     for (const cls of classes) $('#classes').add(new Option(cls,cls));
-    const {games} = await api('games');  // latest first
-    await loadGame(games[0].row);
+    $('#boot').hidden = true;
+    $('main').hidden = false;
+    setDraft(own);
+    filterGrid();
   } catch (e) {
     $('#boot').innerHTML = `Could not load champions. ${safe(e.message)} <button class="btn">Retry</button>`;
     $('#boot button').onclick = boot;

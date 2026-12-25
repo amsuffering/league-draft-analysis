@@ -147,40 +147,6 @@ def test_ties_are_the_command_lines(scorer):
     assert "group" not in server.evaluate("blue", moves[:13])["pool"]["C39"]  # bans have none
 
 
-@pytest.fixture
-def review(scorer, tmp_path, monkeypatch):
-    """One made-up position; the server may only say whose pick is whose after the answer."""
-    names = scorer.names
-    options = [{"champion": names[i], "role": "top"} for i in (20, 21)]
-    (tmp_path / "positions.json").write_text(json.dumps({"reasons": {"comp": "", "other": ""}, "positions": [
-        {"id": 7, "patch": "16.1", "first": "blue", "side": "red", "fearless": [], "moves": names[:7], "options": options}]}))
-    (tmp_path / "key.json").write_text(json.dumps({"7": {"game": 5, "tool": names[21], "real": names[20], "cost": 6.0, "tool_beats_real": 0.9}}))
-    monkeypatch.setattr(server, "REVIEW", tmp_path)
-    scorer.eligible[20:22] = [[True, True, False, False, False], [True, False, False, False, False]]
-    monkeypatch.setattr(server, "game_row", lambda row: {"row": row, "blue": "Team A"})
-    return names
-
-
-def test_review_keeps_its_key_until_the_answer(review):
-    before = server.review_position(7)
-    assert before["key"] is None and before["answer"] is None
-    assert not any(word in json.dumps([before, server.review()]) for word in ("tool", "real", "cost", "Team A", '"game"'))
-    assert server.unreviewed() == [5]
-    after = server.save_review(7, {"choice": review[20], "reason": "comp", "note": " x "})
-    assert after["key"]["tool"] == review[21] and after["key"]["blue"] == "Team A"
-    assert json.loads((server.REVIEW / "answers.json").read_text()) == {"7": {"choice": review[20], "reason": "comp", "note": "x"}}
-    assert server.unreviewed() == []
-    with pytest.raises(server.BadRequest):  # changing it after seeing the key would defeat the point
-        server.save_review(7, {"choice": review[21], "reason": "comp"})
-
-
-@pytest.mark.parametrize("answer", [{"choice": "C30", "reason": "comp"}, {"choice": "C20"}, {"choice": "C20", "reason": "other"}, {}])
-def test_unfinished_review_answers_are_refused(review, answer):
-    with pytest.raises(server.BadRequest):
-        server.save_review(7, answer)
-    assert not (server.REVIEW / "answers.json").exists()
-
-
 def test_completed_draft(scorer):
     out = server.evaluate("blue", scorer.names[:20])
     z = final_roles(scorer, server.position(scorer, "blue", scorer.names[:20], []).draft())[1] + unpenalize(scorer, out)
