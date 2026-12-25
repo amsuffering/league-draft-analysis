@@ -246,7 +246,7 @@ The assistant now checks **coverage**, a weighted count of pro games for a champ
 
 Normally a role needs at least 5 games by this count and at least 5% of that champion's total coverage. A role also counts if it makes up at least 30% of the champion's SoloQ games over the previous 90 days. If no role qualifies, the tool keeps the most played role. A champion with no pro picks can fill any role. Two labels flag recommendations without changing their rank.
 
-- **low: maybe** means coverage below 100. This applied to 27% of top suggestions in the final pick phase.
+- **little data** means coverage below 100. This applied to 27% of top suggestions in the final pick phase.
 - **rare lately** means pros picked the champion in that role, or banned it, in fewer than 3% of games over the previous 90 days. Bans of a champion with several roles are split between them like its picks.
 
 ### Why does the assistant adjust the ratings?

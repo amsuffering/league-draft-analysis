@@ -730,7 +730,7 @@ def main():
     print(f"{side} to {kind} (draft position {st.step + 1} of 20, {how}, {time.time() - t:.1f}s). win% = {side}'s win "
           "probability under best play by both teams (side + draft, equal teams, strength - kappa x sd). For a ban, "
           "role/strength/sd/coverage are the champion's for the opponent. sd = uncertainty of strength (0.04 is ~1 win% point); "
-          f"coverage under {LOW_DATA:.0f} = low: maybe good, the data can't say; rare lately = "
+          f"coverage under {LOW_DATA:.0f} = little data: maybe good, the data can't say; rare lately = "
           f"picked in that role or banned in under {RARE_LATELY:.0%} of the last 90 days' pro games."
           + (" best beats it = probability that the top pick is really better than this one; same group = too close to call." if kind == "pick" else ""))
     print(table.round(3).to_string())

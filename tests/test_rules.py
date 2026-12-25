@@ -160,7 +160,7 @@ def test_caches_follow_the_data(tmp_path, monkeypatch):
 
 def test_data_label():
     label = lambda coverage, recent: data_label(np.float64(coverage), np.float64(recent))
-    assert [label(500, 0.2), label(50, 0.2), label(500, 0.01), label(50, 0.01)] == ["", "low: maybe", "rare lately", "low: maybe, rare lately"]
+    assert [label(500, 0.2), label(50, 0.2), label(500, 0.01), label(50, 0.01)] == ["", "little data", "rare lately", "little data, rare lately"]
 
 
 def test_recent_share_counts_bans_but_not_old_games(games):

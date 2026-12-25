@@ -618,7 +618,7 @@ def main():
     print(f"\n{on_clock} to pick ({ENDGAME[4 - len(seq)]}{len(picks[on_clock]) + 1}), "
           f"patch {args.patch or 'latest'}, kappa {args.kappa}. win% = {on_clock}'s win probability under best play by both "
           "teams (side + draft, equal teams, champion values strength - kappa x sd); coverage = recency-weighted pro games "
-          f"of that champion-role, under {LOW_DATA:.0f} = low: maybe good, the data can't say; "
+          f"of that champion-role, under {LOW_DATA:.0f} = little data: maybe good, the data can't say; "
           f"rare lately = picked in that role or banned in under {RARE_LATELY:.0%} of the last 90 days' pro games; sd = uncertainty of its "
           "strength (0.04 is ~1 win% point); matchup = its lane edge (and bot-sup duo), themes = what it adds next to its other "
           "teammates and into the enemies of other lanes, with the two biggest, if the draft ends as in "

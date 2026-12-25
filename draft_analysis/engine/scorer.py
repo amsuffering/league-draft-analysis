@@ -55,14 +55,14 @@ SOLOQ_SHARE = 0.30
 # fix instead. An asymmetric prior is untried. Look again when the prior or the model changes.
 SCALE = (1.13, 0.75)
 # Labels only, no effect on values or ranking; both numbers are judgment. Look again if they show up on real meta picks.
-LOW_DATA = 100.0  # below this coverage a win rate is uncertain by 5+ points: "low: maybe" (27% of top endgame picks)
+LOW_DATA = 100.0  # below this coverage a win rate is uncertain by 5+ points: "little data" (27% of top endgame picks)
 RARE_LATELY = 0.03  # picked or banned in fewer of the last 90 days' pro games: "rare lately" (strength_table.recent_share)
 
 
 def data_label(coverage, recent):
     """The sd barely separates rare champion-roles from common ones (0.12 vs 0.08), so say it in words. Coverage
     counts older pro games too, so champions pros have dropped since get their own label."""
-    return ", ".join(text for text, on in (("low: maybe", coverage < LOW_DATA), ("rare lately", recent < RARE_LATELY)) if on)
+    return ", ".join(text for text, on in (("little data", coverage < LOW_DATA), ("rare lately", recent < RARE_LATELY)) if on)
 
 
 def norm(name):
