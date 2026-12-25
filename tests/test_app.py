@@ -9,7 +9,7 @@ from draft_analysis.app import server
 from draft_analysis.data.ingest import ROLES
 from draft_analysis.engine.endgame import final_roles, win_prob
 from draft_analysis.engine.scorer import LOW_DATA, PENALTY, RARE_LATELY
-from draft_analysis.engine.search import ORDER, clear_best, move_values, pick_confidence
+from draft_analysis.engine.search import ORDER, clear_best, move_values, pick_confidence, value_after
 from draft_analysis.paths import PROCESSED_DIR
 from draft_analysis.ratings.baseline import TEST_END
 from test_endgame import make_scorer
@@ -89,6 +89,31 @@ def test_soloq_only_roles_are_shown_apart(scorer):
     assert server.possible_roles(scorer, [0, 1])["soloq_roles"] == {flex: [], support: []}
 
 
+@pytest.mark.parametrize("step", [0, 5, 8])
+def test_moves_outside_the_shortlist_are_searched_as_deep(scorer, step):
+    moves = [None, *scorer.names[:step]][:step]
+    st, out = server.position(scorer, "blue", moves, []), server.evaluate("blue", moves)
+    root = set(move_values(scorer, st)[0].tolist())
+    c = next(c for c, n in enumerate(scorer.names) if n in out["pool"] and out["pool"][n]["win"] is not None and c not in root)
+    fix = unpenalize(scorer, out)
+    assert out["pool"][scorer.names[c]]["win"] == pytest.approx(100 * win_prob(value_after(scorer, st, c) + fix, out["side"]))
+
+
+@pytest.mark.parametrize("step", [0, 6, 16])
+def test_enough_suggestions_stay_when_labels_are_hidden(scorer, step):
+    """Without a label the usual ones; with labels, more are sent until TOP have none."""
+    moves = [None, *scorer.names[:step]][:step]
+    scorer.coverage = np.full(scorer.coverage.shape, 2.0 * LOW_DATA)
+    usual = server.evaluate("blue", moves)["suggestions"]
+    assert len(usual) == server.TOP or step == 6  # an early pick without an open role isn't an option
+    scorer.coverage = scorer.coverage * (np.arange(40) % 2)[:, None]
+    more = server.evaluate("blue", moves)["suggestions"]
+    assert [s["champion"] for s in more[:server.TOP]] == [s["champion"] for s in usual[:server.TOP]]
+    plain = [s for s in more if not s.get("low_data")]
+    assert len(plain) >= server.TOP and len(more) > server.TOP
+    assert step < 16 or all(s["then"] for s in more)
+
+
 def test_labels_are_about_the_role_the_champion_would_play(scorer):
     r = int(scorer.search_value[30].argmax())
     seen = lambda: {k: server.evaluate("blue", [None] * 6)["pool"]["C30"]["roles"][0][k] for k in ("role", "low_data", "rare")}
@@ -105,9 +130,7 @@ def test_early_picks_are_options_without_an_order(scorer):
     names, z = move_values(scorer, server.position(scorer, "blue", moves, []))
     best = [scorer.names[c] for c in names[np.argsort(z if out["side"] == "blue" else -z)[::-1]]]
     fits = [n for n in best if out["pool"][n]["roles"]]
-    assert set(out["options"]) == set(fits[:server.OPTIONS])
-    where = [(ROLES.index(out["pool"][n]["roles"][0]["role"]), n) for n in out["options"]]
-    assert where == sorted(where)  # by role, then name
+    assert set(out["options"][:8]) == set(fits[:8])  # the page sorts them by role
     assert "group" not in out["pool"][best[0]] and "beaten" not in out["pool"][best[0]]
     for later in ([None] * 5, [None, *scorer.names[:15]], [None, *scorer.names[:16]]):  # bans and the last picks keep theirs
         assert "options" not in server.evaluate("blue", later)
@@ -126,7 +149,7 @@ def test_only_a_clearly_better_early_pick_is_called_out(scorer):
         root, z = move_values(scorer, st)
         sure = clear_best(pick_confidence(scorer, st, root, z)[0])
         assert out["clear"] == (out["suggestions"][0]["champion"] if sure else None)
-        assert len(out["options"]) == server.OPTIONS  # the alternatives stay
+        assert len(out["options"]) > 1  # the alternatives stay
         called.append(out["clear"])
     assert called == [None, scorer.names[c]] and called[1] in out["options"]
 

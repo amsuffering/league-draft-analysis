@@ -70,8 +70,8 @@ const disabled = condition => condition ? 'disabled' : '';
 // Settings, remembered by the browser
 const settings = {
   quick:['off','Skip the details: clicking a suggestion plays it right away'],
-  low_data:['on','Show “little data” labels'],
-  rare:['on','Show “rare lately” labels']
+  low_data:['on','Show “little data” suggestions'],
+  rare:['on','Show “rare lately” suggestions']
 };
 const on = key => (localStorage[key] ?? settings[key][0]) === 'on';
 const checkbox = (key, text=settings[key][1]) =>
@@ -80,7 +80,18 @@ const labels = {
   low_data:['little data','Pros have played it too little in this role (under about 100 games’ worth) to trust its rating. It could be better or worse.'],
   rare:['rare lately','Pros rarely picked or banned it in this role in the last 90 days.']
 };
-const labelsOf = a => Object.keys(labels).filter(k=>a?.[k] && on(k)).map(k=>labels[k]);
+const labelsOf = a => Object.keys(labels).filter(k=>a?.[k]).map(k=>labels[k]);
+// The best n suggestions without a label the settings hide, and how many were passed over for that
+function unhidden(list, n) {
+  const shown = [], hides = a => Object.keys(labels).some(k=>a[k] && !on(k));
+  let hidden = 0;
+  for (const a of list) {
+    if (shown.length===n) break;
+    if (hides(a)) hidden++; else shown.push(a);
+  }
+  return {shown, hidden};
+}
+const hiddenNote = n => n ? ` <button class="inline" data-do="settings">${n} hidden by your settings</button>` : '';
 const label = a => {
   const list = labelsOf(a);
   return list.length ? `<small class="alert" title="${list.map(l=>l[1]).join(' ')}">${list.map(l=>`<span>${l[0]}</span>`).join(', ')}</small>` : '';
@@ -474,8 +485,8 @@ function row(a, index, rough, summary=false) {
     ${summary ? '' : `<b>${approx(a.win,rough)}%</b>`}
   </button>`;
 }
-function suggestionRows(r, rough) {
-  const list = r.suggestions.map((a,i)=>({a,i}));
+function suggestionRows(r, rough, shown) {
+  const list = shown.map(a=>({a,i:r.suggestions.indexOf(a)}));
   if (r.kind==='ban') return list.map(({a,i})=>row(a,i,rough)).join('');
   return Object.entries(Object.groupBy(list,({a})=>r.pool[a.champion].group)).map(([g,shown])=>{
     const size = tied(r,+g);
@@ -486,10 +497,11 @@ function suggestionRows(r, rough) {
 }
 // Early picks: grouped by role and alphabetical, so that the order doesn't look like a ranking
 const led = r => r.options.some(n=>leads(r.pool[n].roles[0].outlook));  // games before 2025 have no matchup data
-function optionRows(r) {
+function optionRows(r, shown) {
   const faces = list => `<span class="faces" role="img" aria-label="${list.map(safe).join(', ') || 'None'}">${list.map(n=>`<span class="photo" title="${safe(n)}">${picture(n)}</span>`).join('') || '—'}</span>`;
   const role = n => r.pool[n].roles[0].role;
-  return Object.entries(Object.groupBy(r.options,role)).map(([group,names])=>`<h4>${roles[group]}</h4>`+names.map(n=>{
+  const order = Object.keys(roles), sorted = shown.toSorted((a,b)=>order.indexOf(role(a))-order.indexOf(role(b)) || a.localeCompare(b));
+  return Object.entries(Object.groupBy(sorted,role)).map(([group,names])=>`<h4>${roles[group]}</h4>`+names.map(n=>{
     const o = r.pool[n].roles[0];
     return `<button class="data-row option-row${led(r)?'':' alone'}" data-do="detail" data-val="option:${safe(n)}" ${named({champion:n})}>
       <span class="candidate"><span class="photo">${picture(n)}</span>
@@ -515,6 +527,7 @@ function summary(result) {
       <p>Values are approximate win% points. Lanes, duos and themes show for both champions involved, so count each once.</p>
     </div>`;
 }
+const nothing = '<div class="empty">Your settings hide every suggestion here</div>';
 function renderResults() {
   const focus = document.activeElement;
   const refocus = $('#board').contains(focus) || $('#analysis').contains(focus);
@@ -536,22 +549,24 @@ function renderResults() {
   } else if (r.complete) {
     body = summary(r);
   } else if (r.options) {
+    const {shown, hidden} = unhidden(r.options.map(n=>({n,...r.pool[n].roles[0]})),8), names = shown.map(o=>o.n);
     body = `${actualCard(r,rough)}
       ${warning(r)}
       <div class="recommend"><h3>Good options</h3><button data-do="lineup" class="quiet">Lineup ${icon('next',15)}</button></div>
-      <p class="caption">${r.clear?`<b class="callout">${safe(r.clear)} is clearly better here by the tool’s numbers.</b> The others are in no order.`:'In no order.'} Early picks are mostly a choice of style and depend on the meta.${led(r)?'':' There’s no matchup data for this game’s period.'}</p>
+      <p class="caption">${names.includes(r.clear)?`<b class="callout">${safe(r.clear)} is clearly better here by the tool’s numbers.</b> The others are in no order.`:'In no order.'} Early picks are mostly a choice of style and depend on the meta.${led(r)?'':' There’s no matchup data for this game’s period.'}${hiddenNote(hidden)}</p>
       ${led(r)?`<div class="headings data-row option-row"><span>Champion</span>${Object.values(directions).map(text=>`<span>${text}</span>`).join('')}</div>`:''}
-      <div class="table unordered">${optionRows(r)}</div>`;
+      <div class="table unordered">${optionRows(r,names) || nothing}</div>`;
   } else {
+    const {shown, hidden} = unhidden(r.suggestions,10);
     body = `${actualCard(r,rough)}
       ${warning(r)}
       <div class="recommend"><h3>${rough?'Shortlist':'Suggestions'}</h3>
         <span class="quality ${rough?'rough':''}">${cap(r.quality)}</span>
         <button data-do="lineup" class="quiet">Lineup ${icon('next',15)}</button>
       </div>
-      <p class="caption">${rough?'Unranked · Estimates only. ':''}${r.kind==='ban'?cap(opposite(r.side))+'’s denied value':'Value'} in win% points.</p>
+      <p class="caption">${rough?'Unranked · Estimates only. ':''}${r.kind==='ban'?cap(opposite(r.side))+'’s denied value':'Value'} in win% points.${hiddenNote(hidden)}</p>
       ${headings('Champion',cap(r.side)+' win%')}
-      <div class="table">${suggestionRows(r,rough)}</div>`;
+      <div class="table">${suggestionRows(r,rough,shown) || nothing}</div>`;
   }
   $('#analysis').innerHTML = header+body;
   if (tipFor) tipFor.isConnected ? showTip(tipFor) : hideTip();

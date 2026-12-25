@@ -337,3 +337,5 @@ dialog .data-row {padding-inline:10px}
 .setting {display:flex;align-items:flex-start;gap:8px;margin-top:14px;color:var(--quiet);font-size:var(--small);cursor:pointer}
 .setting input {appearance:auto;flex:none;width:16px;height:16px;margin:1px 0 0;accent-color:var(--mint)}
 .alert span {white-space:nowrap}
+.inline {display:inline;color:inherit;font:inherit;text-decoration:underline}
+.inline:hover {color:var(--mint)}

@@ -41,8 +41,8 @@ from draft_analysis.data.ingest import ROLES
 from draft_analysis.engine.endgame import final_roles, win_prob
 from draft_analysis.engine.endgame import recommend as endgame_recommend
 from draft_analysis.engine.scorer import LOW_DATA, PENALTY, RARE_LATELY, Scorer
-from draft_analysis.engine.search import (DEPTH, ENDGAME_START, ORDER, PASS, PERMS_K, PHASE2_BANS, WIDTH, State, clear_best, full_draft,
-                                          game_state, move_values, pick_confidence, roles_so_far, shallow)
+from draft_analysis.engine.search import (ENDGAME_START, ORDER, PASS, PERMS_K, PHASE2_BANS, State, clear_best, full_draft, game_state,
+                                          move_values, pick_confidence, roles_so_far, value_after)
 from draft_analysis.engine.strength_table import fit_path, load_table, patch_order
 from draft_analysis.model.champions import fearless_locks
 from draft_analysis.paths import DATA_DIR, PROCESSED_DIR
@@ -55,8 +55,7 @@ TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=u
          ".png": "image/png", ".svg": "image/svg+xml"}
 SIDES = ("blue", "red")
 POINTS = 25.0  # logits -> win% points near 50%
-TOP = 10  # suggestions per decision
-OPTIONS = 8  # early picks shown, without an order. Judgment: enough to cover several roles
+TOP = 10  # suggestions per decision. The page can hide those with a label, so more are sent until this many have none
 SOLOQ_SHOWN = 0.08  # display only (the model needs scorer.SOLOQ_SHARE). Judgment: Annie support is 8-15% of her SoloQ games, top 3-8%
 SEARCH = threading.Lock()
 
@@ -304,7 +303,7 @@ def evaluate(first, moves, fearless=(), row=None, actual=None, has_actual=False)
     available = [int(c) for c in st.draft().available(len(sc.names))]
     for c in available:
         if c not in values:  # a ban outside the phase-2 pool counts as no ban (search.phase2_moves)
-            values[c] = values[PASS] if st.step >= PHASE2_BANS else shallow(sc, st.after(c), DEPTH - 1, WIDTH)
+            values[c] = values[PASS] if st.step >= PHASE2_BANS else value_after(sc, st, c)
     wins = {c: 100 * float(win_prob(v + fix, side)) for c, v in values.items()}
     early = kind == "pick" and st.step < PHASE2_BANS
     sure = {}  # last four picks only: how likely the best one is really better than each other one, and which are tied
@@ -319,26 +318,30 @@ def evaluate(first, moves, fearless=(), row=None, actual=None, has_actual=False)
         if early:
             for o in options:
                 o["outlook"] = outlook(sc, roles, side, c, ROLES.index(o["role"]), available)
-    lines = {}
-    if st.step >= ENDGAME_START:  # the solver also knows the best continuation
-        lines = {r["pick"]: r for r in endgame_recommend(sc, st.draft(), TOP)[1].to_dict("records")}
-    suggestions = []
-    for i in order[:TOP]:
-        c = int(root[i])
-        s = {"champion": None if c == PASS else sc.names[c], "win": float(p[i])}
+    ranked = [int(root[i]) for i in order]
+    if st.step < PHASE2_BANS:  # the search tries few moves here, but the others were just valued the same way
+        ranked += sorted(set(available) - set(ranked), key=lambda c: -wins[c])
+    suggestions, plain = [], 0
+    for c in ranked:
+        if plain == TOP:
+            break
+        s = {"champion": None if c == PASS else sc.names[c], "win": wins[c]}
         if c != PASS:
-            line = lines.get(sc.names[c])
             r, after = with_pick(sc, st, roles, who, c)
-            s |= {"role": ROLES[r]} | parts(sc, after, who, c, r) | {"then": line["then"] if line else None}
+            s |= {"role": ROLES[r]} | parts(sc, after, who, c, r) | {"then": None}
         suggestions.append(s)
+        plain += c == PASS or not (s["low_data"] or s["rare"] or (kind == "pick" and not pool[s["champion"]]["roles"]))
+    if st.step >= ENDGAME_START:  # the solver also knows the best continuation
+        lines = {r["pick"]: r["then"] for r in endgame_recommend(sc, st.draft(), len(suggestions))[1].to_dict("records")}
+        for s in suggestions:
+            s["then"] = lines.get(s["champion"])
     out |= {"complete": False, "side": side, "kind": kind, "blue_win": float(p.max() if side == "blue" else 100 - p.max()),
             "quality": "exact" if st.step >= ENDGAME_START else "near-exact" if st.step >= PHASE2_BANS else "rough",
             "suggestions": suggestions, "considered": len(root), "pool": pool, "actual": None}
-    if early:  # the tool's best ones in no order, except when it's sure that one beats every other
-        good = [n for n in (s["champion"] for s in suggestions) if pool[n]["roles"]][:OPTIONS]
-        out["options"] = sorted(good, key=lambda n: (ROLES.index(pool[n]["roles"][0]["role"]), n))
+    if early:  # best first; the page shows the first few in no order, except when the tool is sure that one beats every other
+        out["options"] = [n for n in (s["champion"] for s in suggestions) if pool[n]["roles"]]
         best = suggestions[0]["champion"]
-        out["clear"] = best if best in good and clear_best(pick_confidence(sc, st, root, z)[0]) else None
+        out["clear"] = best if best in out["options"] and clear_best(pick_confidence(sc, st, root, z)[0]) else None
     if has_actual:
         c = position(sc, first, [*moves, actual], fearless) and (PASS if actual is None else sc.ids([actual])[0])
         pa = wins[c]
