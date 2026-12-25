@@ -11,6 +11,8 @@ every answer is kept, so stepping back is instant.
 - The blind review (analysis/blind_review.py) asks for a verdict on two champions before saying which one the tool wanted.
   So a position's key is only sent once its answer is saved, answers are final, and its game stays out of the pro drafts
   until then.
+- The first six picks are shown as options in no order, with where each leads instead of how much better it is. They're
+  mostly a choice of style, and the tool's lead there didn't predict Arvind's answers in the blind review.
 - Portraits and classes come from Riot's Data Dragon, downloaded once per game version to data/ddragon/. It has no role
   data, so a champion's roles are the ones the scorer lets it play (Scorer.eligible), from pro games.
 
@@ -60,6 +62,7 @@ TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=u
 SIDES = ("blue", "red")
 POINTS = 25.0  # logits -> win% points near 50%
 TOP = 10  # suggestions per decision
+OPTIONS = 8  # early picks shown, without an order. Judgment: enough to cover several roles
 REVIEW = DATA_DIR / "blind_review"
 SOLOQ_SHOWN = 0.08  # display only (the model needs scorer.SOLOQ_SHARE). Judgment: Annie support is 8-15% of her SoloQ games, top 3-8%
 SEARCH = threading.Lock()
@@ -275,6 +278,14 @@ def role_options(sc, st, roles, side, c, odd):
     return out
 
 
+def outlook(sc, roles, side, c, r, available):
+    """Where picking c in role r leads: {"with", "good into", "bad into": champion names}, among champions still there whose
+    main role is still open on the team they'd join."""
+    free, main = np.isin(np.arange(len(sc.names)), available), sc.search_value.argmax(1)
+    mates, enemies = (sc.outlook(c, r, free & (roles[s] < 0)[main]) for s in (side, "red" if side == "blue" else "blue"))
+    return {k: [sc.names[x] for x, _, _ in found[k]] for k, found in (("with", mates), ("good into", enemies), ("bad into", enemies))}
+
+
 def evaluate(first, moves, fearless=(), row=None, actual=None, has_actual=False):
     """The tool's view of one position: its best moves for the side to act and, if given, how the real move compares."""
     sc = scorer_for(row)
@@ -301,8 +312,9 @@ def evaluate(first, moves, fearless=(), row=None, actual=None, has_actual=False)
         if c not in values:  # a ban outside the phase-2 pool counts as no ban (search.phase2_moves)
             values[c] = values[PASS] if st.step >= PHASE2_BANS else shallow(sc, st.after(c), DEPTH - 1, WIDTH)
     wins = {c: 100 * float(win_prob(v + fix, side)) for c, v in values.items()}
-    sure = {}  # picks only: how likely the best one is really better than each other one, and which are tied
-    if kind == "pick":
+    early = kind == "pick" and st.step < PHASE2_BANS
+    sure = {}  # last four picks only: how likely the best one is really better than each other one, and which are tied
+    if kind == "pick" and not early:
         beaten, group = pick_confidence(sc, st, list(values), list(values.values()))
         sure = {c: {"beaten": float(b), "group": int(g)} for c, b, g in zip(values, beaten, group)}
     pool = {}
@@ -310,6 +322,10 @@ def evaluate(first, moves, fearless=(), row=None, actual=None, has_actual=False)
         options = role_options(sc, st, roles, who, c, len(odd[who]))
         # A pick with no role left carries PENALTY, which makes its win% meaningless
         pool[sc.names[c]] = {"win": wins[c] if options or kind == "ban" else None, "roles": options} | sure.get(c, {})
+        if early:
+            for o in options:
+                o["outlook"] = outlook(sc, roles, side, c, ROLES.index(o["role"]), available)
+            pool[sc.names[c]]["standout"] = bool(sc.standout[c] and options)
     lines = {}
     if st.step >= ENDGAME_START:  # the solver also knows the best continuation
         lines = {r["pick"]: r for r in endgame_recommend(sc, st.draft(), TOP)[1].to_dict("records")}
@@ -325,6 +341,10 @@ def evaluate(first, moves, fearless=(), row=None, actual=None, has_actual=False)
     out |= {"complete": False, "side": side, "kind": kind, "blue_win": float(p.max() if side == "blue" else 100 - p.max()),
             "quality": "exact" if st.step >= ENDGAME_START else "near-exact" if st.step >= PHASE2_BANS else "rough",
             "suggestions": suggestions, "considered": len(root), "pool": pool, "actual": None}
+    if early:  # good ones in no order, and any champion that's clearly unbalanced
+        good = [n for n in (s["champion"] for s in suggestions) if pool[n]["roles"]][:OPTIONS]
+        out["options"] = sorted({*good, *(n for n, x in pool.items() if x["standout"])},
+                                key=lambda n: (ROLES.index(pool[n]["roles"][0]["role"]), n))
     if has_actual:
         c = position(sc, first, [*moves, actual], fearless) and (PASS if actual is None else sc.ids([actual])[0])
         pa = wins[c]

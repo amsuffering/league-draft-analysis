@@ -356,3 +356,17 @@ textarea::placeholder {color:#92a0b5}
 .option .soloq {margin-left:8px}
 .why {display:flex;flex-wrap:wrap;gap:2px 12px;color:var(--quiet);font-size:var(--small);font-weight:500}
 .tip-row .why {grid-column:1/-1;margin-top:4px}
+.option-row {grid-template-columns:minmax(0,1fr) repeat(3,21.5%)}
+.option-row.alone {grid-template-columns:1fr}
+.option-row.headings {white-space:nowrap}
+.headings.option-row span:nth-child(n+2) {text-align:center}
+.faces {display:flex;justify-content:center;gap:1px;color:var(--quiet);border-left:1px solid #354051}
+.faces .photo {width:clamp(20px,1.65vw,30px)}
+.faces .photo img {border-radius:4px}
+#analysis .unordered h4 {color:var(--quiet)}
+.standout {color:var(--mint);font-size:var(--small);font-weight:600}
+.leads {display:grid;gap:3px;font-size:var(--small);font-weight:500;color:var(--text);text-align:left}
+.lead span {color:var(--quiet);margin-right:3px}
+.actual .leads {border-top:1px solid #354051;margin-top:12px;padding-top:10px}
+.tip-row .leads {grid-column:1/-1;margin-top:6px}
+#content .leads {margin:12px 0}

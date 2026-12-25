@@ -6,6 +6,7 @@ import pandas as pd
 import pytest
 
 from draft_analysis.app import server
+from draft_analysis.data.ingest import ROLES
 from draft_analysis.engine.endgame import final_roles, win_prob
 from draft_analysis.engine.scorer import PENALTY
 from draft_analysis.engine.search import ORDER, move_values, pick_confidence
@@ -51,7 +52,8 @@ def test_hover_card_agrees_with_the_analysis(scorer, step):
         card = out["pool"].get(s["champion"])
         if card and card["roles"]:
             assert card["win"] == pytest.approx(s["win"])
-            assert card["roles"][0] == {k: s[k] for k in card["roles"][0]}  # the likeliest role comes first
+            assert card["roles"][0] == {k: s[k] for k in card["roles"][0] if k != "outlook"} | {
+                k: v for k, v in card["roles"][0].items() if k == "outlook"}  # the likeliest role comes first
 
 
 def test_a_flex_champion_gets_a_card_line_per_open_role(scorer):
@@ -85,6 +87,43 @@ def test_soloq_only_roles_are_shown_apart(scorer):
     alone = server.possible_roles(scorer, [0])
     assert alone == {"possible_roles": {flex: ["mid"]}, "soloq_roles": {flex: ["sup"]}}
     assert server.possible_roles(scorer, [0, 1])["soloq_roles"] == {flex: [], support: []}
+
+
+def test_early_picks_are_options_without_an_order(scorer):
+    moves = [None] * 6 + scorer.names[:2]
+    out = server.evaluate("blue", moves)
+    names, z = move_values(scorer, server.position(scorer, "blue", moves, []))
+    best = [scorer.names[c] for c in names[np.argsort(z if out["side"] == "blue" else -z)[::-1]]]
+    fits = [n for n in best if out["pool"][n]["roles"]]
+    assert set(out["options"]) == set(fits[:server.OPTIONS])
+    where = [(ROLES.index(out["pool"][n]["roles"][0]["role"]), n) for n in out["options"]]
+    assert where == sorted(where)  # by role, then name
+    assert "group" not in out["pool"][best[0]] and "beaten" not in out["pool"][best[0]]
+    for later in ([None] * 5, [None, *scorer.names[:15]], [None, *scorer.names[:16]]):  # bans and the last picks keep theirs
+        assert "options" not in server.evaluate("blue", later)
+
+
+def test_a_clearly_unbalanced_champion_is_called_out(scorer):
+    moves = [None] * 6
+    c = next(n for n, x in server.evaluate("blue", moves)["pool"].items() if n not in server.evaluate("blue", moves)["options"] and x["roles"])
+    scorer.standout[scorer.ids([c])] = True
+    out = server.evaluate("blue", moves)
+    assert c in out["options"] and [n for n, x in out["pool"].items() if x["standout"]] == [c]
+
+
+def test_outlook_only_names_champions_that_can_still_come(scorer):
+    moves = [None] * 6 + scorer.names[:3]
+    out = server.evaluate("blue", moves)
+    main = dict(zip(scorer.names, scorer.search_value.argmax(1)))
+    taken = {s: {i for i, r in enumerate(out["lineup"]) if r[s]} for s in ("blue", "red")}
+    mine, theirs = taken[out["side"]], taken["red" if out["side"] == "blue" else "blue"]
+    seen = 0
+    for x in out["pool"].values():
+        for o in x["roles"]:
+            for k, names in o["outlook"].items():
+                seen += len(names)
+                assert not set(names) & set(moves) and not {main[n] for n in names} & (mine if k == "with" else theirs)
+    assert seen
 
 
 def test_ties_are_the_command_lines(scorer):
