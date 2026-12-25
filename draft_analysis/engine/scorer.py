@@ -57,6 +57,11 @@ SCALE = (1.13, 0.75)
 # Labels only, no effect on values or ranking; both numbers are judgment. Look again if they show up on real meta picks.
 LOW_DATA = 100.0  # below this coverage a win rate is uncertain by 5+ points: "low: maybe" (27% of top endgame picks)
 RARE_LATELY = 0.03  # picked or banned in fewer of the last 90 days' pro games: "rare lately" (strength_table.recent_share)
+# STANDOUT: (share of the last 90 days' pro games the champion was picked or banned in, rating in logits, ~2 win% points) to call an
+# early pick clearly unbalanced. The tool's lead alone can't say it: in the blind review Arvind sided with leads of 5-11 points half the
+# time. So pros must agree. Judgment, chosen to be rare: 0.6 champions a month from February 2025 to October 2026 (Skarner in early
+# 2025, Orianna, Cassiopeia). Look again if it flags nothing for months, or several at once.
+STANDOUT = (0.60, 0.08)
 
 
 def data_label(coverage, recent):
@@ -88,6 +93,7 @@ class Scorer:
         eligible[none] = self.games[none] == self.games[none].max(1, keepdims=True)  # main role; never played: all
         self.eligible = eligible
         self.search_value = np.where(eligible, self.value, self.value - PENALTY)  # what search maximizes per slot
+        self.standout = (self.recent.sum(1) >= STANDOUT[0]) & (self.search_value.max(1) >= STANDOUT[1]) & ("recent" in table)
         self.lane = self.duo = self.against = self.beside = None
         if pairs is not None:
             n = len(self.names)
@@ -128,6 +134,19 @@ class Scorer:
         out = [("with", int(a), float(self.beside[c, a])) for q, a in enumerate(own) if a >= 0 and q != r and {q, r} != {3, 4}]
         out += [("into", int(e), float(self.against[c, e])) for q, e in enumerate(enemy) if e >= 0 and q != r]
         return sorted(out, key=lambda x: -abs(x[2]))
+
+    def outlook(self, c, r, open_to, k=3):
+        """Where picking champion c for role r leads: its k best partners, best targets and worst enemies among the champions
+        `open_to` (mask) that pros use lately, each in its best role. {"with" | "good into" | "bad into": [(champion id, role, logits)]},
+        only pairs that help (or hurt). For early picks, which are more a choice of direction than of strength."""
+        role = self.search_value.argmax(1)
+        j = np.flatnonzero(open_to & (self.recent[np.arange(len(role)), role] >= RARE_LATELY) & (np.arange(len(role)) != c))
+        q = role[j]
+        duo = self.duo[c, j] if r == 3 else self.duo[j, c]
+        mates = np.where(q == r, 0, np.where((q == 7 - r) & (r >= 3), duo, self.beside[c, j]))
+        enemies = np.where(q == r, self.lane[r, c, j], self.against[c, j])
+        best = lambda v: [(int(j[i]), int(q[i]), float(v[i])) for i in np.argsort(-v, kind="stable")[:k] if v[i] > 0]
+        return {"with": best(mates), "good into": best(enemies), "bad into": [(i, s, -v) for i, s, v in best(-enemies)]}
 
     def score_roles(self, blue, red):
         """blue, red: (n, 5) champion ids in role order. Blue win logit."""

@@ -41,6 +41,31 @@ def test_a_pick_is_worth_its_parts():
         assert np.isclose(change, shown(20) - shown(r))
 
 
+def test_standout_needs_both_the_tool_and_the_pros():
+    rows = {"Both": (0.1, 0.7), "Only the tool": (0.1, 0.2), "Only pros": (0.0, 0.9)}
+    t = pd.DataFrame([(c, r, s if r == "mid" else -1.0, p if r == "mid" else 0.0) for c, (s, p) in rows.items() for r in ROLES],
+                     columns=["champion", "role", "strength", "recent"]).assign(sd=0.1, coverage=100.0, games=100)
+    sc = Scorer(t, 0.1, scale=(1, 1))
+    assert [c for c, on in zip(sc.names, sc.standout) if on] == ["Both"]
+    assert not Scorer(t.drop(columns="recent"), 0.1, scale=(1, 1)).standout.any()
+
+
+def test_outlook_shows_what_the_pairs_are_worth():
+    """The values are the ones the scorer adds for that pair, and only champions still open are named."""
+    sc = make_scorer(np.random.default_rng(2), 30)
+    open_to = np.arange(30) >= 10
+    for r in range(5):
+        out = sc.outlook(0, r, open_to)
+        assert all(len(v) == 3 for v in out.values())
+        for kind, pairs in out.items():
+            for c, q, v in pairs:
+                assert c >= 10
+                if kind == "with":
+                    assert q != r and v > 0 and v == (sc.duo[0, c] if (r, q) == (3, 4) else sc.duo[c, 0] if (r, q) == (4, 3) else sc.beside[0, c])
+                else:
+                    assert (v > 0) == (kind == "good into") and v == (sc.lane[r, 0, c] if q == r else sc.against[0, c])
+
+
 def test_only_side_favours_blue():
     """Equal teams: swapping the two drafts flips everything except the side term."""
     rng = np.random.default_rng(0)
