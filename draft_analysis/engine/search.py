@@ -55,6 +55,9 @@ KEEP = 10  # Phase2: speed only
 # pick_confidence: picks the best one beats with less than this probability count as tied with it. Judgment (2 to 1 odds:
 # about 2 win% points between two well-known champions). Labels only. Look again if the groups feel too wide or narrow.
 TIED = 2 / 3
+# clear_best: how sure the tool must be to call one early pick clearly better instead of a matter of style. Judgment (3 to 1
+# odds): 1.5% of the first six picks in 240 real 2026 drafts. Only the tool's own numbers: what pros pick doesn't count (Arvind).
+CLEAR = 0.75
 # pick_confidence: extra sd (logits) because two different picks also lead to different later picks. From the solver's full
 # lines in the last four picks of 185 real 2025 games: 0.17 fitted on half of them, and 0.15 left no bias on the other half
 # (without it, probabilities were 3 points too sure on average, 6 at S's 4th pick). Assumed to hold for the first six picks.
@@ -435,6 +438,11 @@ def pick_confidence(scorer, st, moves, z):
         best = np.where(group == 0, value, -np.inf).argmax()
         group[(group == 0) & (beats(best) < TIED)] = group.max() + 1
     return p, group
+
+
+def clear_best(p):
+    """Is one pick clearly better than all the others? p: the probabilities from pick_confidence."""
+    return len(p) > 1 and bool(np.sort(p)[1] >= CLEAR)  # the lowest is the best pick against itself, 0.5
 
 
 def recommend(scorer, st, top=5):

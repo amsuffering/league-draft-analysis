@@ -5,7 +5,7 @@ import pytest
 
 from draft_analysis.data.ingest import ROLES
 from draft_analysis.engine import search
-from draft_analysis.engine.search import PASS, TIED, State, move_values, pick_confidence
+from draft_analysis.engine.search import PASS, TIED, State, clear_best, move_values, pick_confidence
 from draft_analysis.engine.strength_table import fit_path, load_table
 from draft_analysis.model.draft_model import CACHE, sigmoid, slopes
 from draft_analysis.paths import PROCESSED_DIR
@@ -97,3 +97,9 @@ def test_pick_confidence(monkeypatch, taken):
     sc.sd = sc.sd / 1000
     monkeypatch.setattr(search, "LATER", 0.0)
     assert (pick_confidence(sc, st, moves, z)[0][order[1:]] > 0.99).mean() > 0.9  # nearly certain ratings: no ties left
+
+
+def test_clear_best_needs_a_lead_over_every_other_pick():
+    assert clear_best(np.array([0.9, 0.5, 0.76]))
+    assert not clear_best(np.array([0.9, 0.5, 0.74]))  # one rival is close
+    assert not clear_best(np.array([0.5]))
