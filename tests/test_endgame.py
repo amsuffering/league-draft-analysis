@@ -11,12 +11,13 @@ from draft_analysis.engine.endgame import Draft, exact, final_roles, minimax, so
 from draft_analysis.engine.scorer import PENALTY, Scorer
 
 
-def make_scorer(rng, n, lanes=0.3, duos=0.2, playable=0.5):
+def make_scorer(rng, n, lanes=0.3, duos=0.2, playable=0.5, themes=0.1):
     names = [f"C{i:02d}" for i in range(n)]
     t = pd.DataFrame([(c, r) for c in names for r in ROLES], columns=["champion", "role"])
     t = t.assign(strength=rng.normal(0, 0.1, len(t)), sd=0.1, coverage=np.where(rng.random(len(t)) < playable, 50.0, 0.0), games=1)
     rows = [(r, a, b, rng.normal(0, lanes)) for r in ROLES for a, b in itertools.combinations(names, 2)]
     rows += [("duo", a, b, rng.normal(0, duos)) for a, b in itertools.permutations(names, 2)]
+    rows += [(k, a, b, rng.normal(0, themes)) for k in ("against", "beside") for a, b in itertools.combinations(names, 2)]
     return Scorer(t, 0.1, pd.DataFrame(rows, columns=["kind", "a", "b", "value"]))
 
 
@@ -27,9 +28,13 @@ def slow_final(sc, s, f):
         return [p for p in bad if bad[p] == min(bad.values())]
 
     def own(p):
-        return sum(sc.value[c, r] - PENALTY * (not sc.eligible[c, r]) for r, c in enumerate(p)) + sc.duo[p[3], p[4]]
+        beside = sum(sc.beside[p[i], p[j]] for i, j in itertools.combinations(range(5), 2) if (i, j) != (3, 4))
+        return sum(sc.value[c, r] - PENALTY * (not sc.eligible[c, r]) for r, c in enumerate(p)) + sc.duo[p[3], p[4]] + beside
 
-    return min(max(own(p) - own(q) + sum(sc.lane[r, p[r], q[r]] for r in range(5)) for p in ways(s)) for q in ways(f))
+    def versus(p, q):
+        return sum(sc.lane[r, p[r], q[r]] for r in range(5)) + sum(sc.against[p[i], q[j]] for i, j in itertools.permutations(range(5), 2))
+
+    return min(max(own(p) - own(q) + versus(p, q) for p in ways(s)) for q in ways(f))
 
 
 def slow_solve(sc, d):
@@ -72,7 +77,7 @@ def test_solver_matches_brute_force(seed):
 
 def test_without_pairs_it_equals_the_additive_solver(monkeypatch):
     rng = np.random.default_rng(1)
-    sc = make_scorer(rng, 40, lanes=0, duos=0)
+    sc = make_scorer(rng, 40, lanes=0, duos=0, themes=0)
     order = [int(c) for c in rng.permutation(40)]
     for ns, nf in ((3, 3), (4, 3), (4, 4), (4, 5)):
         d = Draft("blue", {"red": order[:ns], "blue": order[ns:ns + nf]}, set(order[-3:]))

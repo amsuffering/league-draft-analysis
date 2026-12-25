@@ -106,17 +106,48 @@ def sigmoid(x):
     return 1 / (1 + np.exp(-x))
 
 
+def slopes(X, y, offset):
+    """Logistic regression of y on X with a fixed offset, no penalty: coefficients and standard errors."""
+    b = np.zeros(X.shape[1])
+    for _ in range(20):
+        p = sigmoid(offset + X @ b)
+        H = (X * (p * (1 - p))[:, None]).T @ X
+        b += np.linalg.solve(H, X.T @ (y - p))
+    return b, np.sqrt(np.diag(np.linalg.inv(H)))
+
+
+def rescale_ratings(diff, rest, y, month, warmup=3):
+    """Win logits a * diff + rest + c, with a and c learned on earlier months only (nan in the first `warmup` months).
+
+    Why: the raw rating difference is overconfident (best multiplier ~0.78 on 2024-25). Fixing that gains ~0.004, eight
+    times what a draft term has to gain, so raw log loss mostly rewards whatever happens to offset it. The test
+    recalibrates too. Only the ratings are rescaled: the tool uses the draft part at face value, so a draft part of the
+    wrong size should still cost."""
+    out, X = np.full(len(y), np.nan), np.c_[diff, np.ones(len(y))]
+    for m in np.unique(month)[warmup:]:
+        past, now = month < m, month == m
+        out[now] = rest[now] + X[now] @ slopes(X[past], y[past], rest[past])[0]
+    return out
+
+
 def tune(ctx, sigmas, reverts, half_lives, lane_sds, cross_sds, jumps, soloqs=(0,), syn_sds=(0,), syn_other_sds=(0,), offroles=(0,), orders=(0,), late_sds=(0,), pairss=(0,)):
-    """Raw model log loss (sigmoid(side + ratings + draft), no recalibration) on 2024-25, weekly refits."""
+    """2024-25, weekly refits. Compare settings on the rescaled log loss (rescale_ratings, April 2024 on); raw is
+    sigmoid(side + ratings + draft) over all of 2024-25, as in the older notes. Draft slope: how much of the predicted draft edge
+    shows up in results, ratings rescaled (1 = the right size, below 1 = overstated)."""
     games = ctx[0]
     m = ((games.date >= WARMUP_END) & (games.date < TEST_START)).to_numpy()
-    y = games.blue_win.to_numpy()[m]
+    y, month = games.blue_win.to_numpy()[m].astype(float), games.date.dt.strftime("%Y-%m").to_numpy()[m]
     settings = [(0, 0, 0, 0, 0, None, 0, 0, 0, 0, 0, 0, 0)] + list(itertools.product(sigmas, reverts, half_lives, lane_sds, cross_sds, jumps, soloqs, syn_sds, syn_other_sds, offroles, orders, late_sds, pairss))
     for sigma, revert, h, l, x, j, q, sy, so, o, co, lt, pr in settings:
-        diff, draft, side = cached_walk(ctx, sigma, revert, h, "W", end=TEST_START, lane_sd=l, cross_sd=x, jump=j, soloq=q, syn_sd=sy, syn_other_sd=so, offrole=o, order=co, late_sd=lt, pairs=pr)[:, m]
-        print(f"sigma={sigma} revert={revert} half_life={h} lane_sd={l} cross_sd={x} jump={j} soloq={q} syn_sd={sy} syn_other_sd={so} offrole={o} order={co} late_sd={lt} pairs={pr}: log loss {log_loss(y, sigmoid(side + diff + draft)):.4f}, "
-              f"draft only {log_loss(y, sigmoid(side + draft)):.4f}, side only {log_loss(y, sigmoid(side)):.4f}, "
-              f"draft sd {draft.std():.3f}")
+        diff, draft, side = np.nan_to_num(cached_walk(ctx, sigma, revert, h, "W", end=TEST_START, lane_sd=l, cross_sd=x, jump=j, soloq=q, syn_sd=sy, syn_other_sd=so, offrole=o, order=co, late_sd=lt, pairs=pr)[:, m])
+        z = rescale_ratings(diff, draft + side, y, month)
+        scored = np.isfinite(z)
+        size = "no draft terms"
+        if draft.std() > 0:
+            b, se = slopes(np.c_[draft, diff, np.ones(len(y))], y, side)
+            size = f"draft slope {b[0]:.2f} ± {se[0]:.2f}, rating slope {b[1]:.2f}, draft sd {draft.std():.3f}"
+        print(f"sigma={sigma} revert={revert} half_life={h} lane_sd={l} cross_sd={x} jump={j} soloq={q} syn_sd={sy} syn_other_sd={so} offrole={o} order={co} late_sd={lt} pairs={pr}: "
+              f"log loss {log_loss(y[scored], sigmoid(z[scored])):.4f} (raw {log_loss(y, sigmoid(side + diff + draft)):.4f}), {size}")
 
 
 def paired_bootstrap(y, p_base, p_new, groups, n=2000, seed=0):

@@ -8,7 +8,7 @@ Search calls this on millions of drafts, so everything is numpy gathers over an 
   champion-roles with at least min_coverage recency-weighted pro games count. "Played at all" was too loose:
   Lulu's one-off jungle game sits at the prior (0), which beats her known-weak support, so search put Lulu in
   the jungle and recommended supports to her team. The role must also be MIN_SHARE of the champion's (weighted) pro
-  games: with coverage alone, weak champions escaped to roles they're rarely seen in (Ambessa mid), and 22% of
+  games (or SOLOQ_SHARE of its SoloQ games): with coverage alone, weak champions escaped to roles they're rarely seen in (Ambessa mid), and 22% of
   real teams got other roles than they played (7-10% with the share). A champion with no role that clears the bar
   keeps its most played role; one never played in pro may take any role (at the prior). An assignment that needs
   an ineligible champion-role pays PENALTY logits per slot, so it only happens when nothing else fits.
@@ -22,6 +22,9 @@ Search calls this on millions of drafts, so everything is numpy gathers over an 
 - pairs (strength_table.load_pairs): lane counters and bot-sup duos learned from SoloQ, already times the weight pro
   games gave them. score_roles() adds them. Without roles, the two teams' assignments then depend on each other, so
   team_value() and score() refuse, and endgame.solve() / final_roles() settle both teams' roles together.
+- themes (soloq_themes.py, part of the same table): against[a, b] for enemies in different lanes, beside[a, b] for
+  teammates other than bot-sup. Search counts them for every pair, whatever the roles, and takes them out of the lane and
+  bot-sup tables again (lane_net, duo_net). So roles matter only where they did before, and the solvers stay exact.
 """
 import itertools
 
@@ -42,13 +45,18 @@ MIN_COVERAGE = 5.0
 # MIN_SHARE: 2025 / 2026 teams given the roles they really played: 78 / 77% without it, 90 / 93% at 5%, 92 / 93% at
 # 10%, which forbids more real roles (9 / 8% of teams, against 6 / 4%). Look again if a real flex pick is missing.
 MIN_SHARE = 0.05
+# SOLOQ_SHARE: a role also counts if it's this much of the champion's SoloQ games (Pantheon support, Zyra support), whatever pros
+# do. From 5, 8, 12, 20 and 30%, the lowest that costs at most 1 point of real teams given their real roles, in 2025 and in 2026
+# (89.7 -> 89.8% and 91.3 -> 90.7%); it frees 13 / 11% of the real picks the rules above forbid. At 8% (Annie support) 2026 falls
+# to 84.8%: weak champions escape to roles where they sit at the average. Look again if the tool can tell an unproven role from an average one.
+SOLOQ_SHARE = 0.30
 # SCALE: (below 0, above 0) multipliers on table strength (next_patch.py --period tune). A stopgap: the difference is
 # borderline on 2024-25 (-0.39 [-0.82, +0.05]), but 2026 shows the same shortfall, and top_causes.py found no cause to
 # fix instead. An asymmetric prior is untried. Look again when the prior or the model changes.
 SCALE = (1.13, 0.75)
 # Labels only, no effect on values or ranking; both numbers are judgment. Look again if they show up on real meta picks.
 LOW_DATA = 100.0  # below this coverage a win rate is uncertain by 5+ points: "low: maybe" (27% of top endgame picks)
-RARE_LATELY = 0.03  # picked in fewer of the last 90 days' pro games: "rare lately" (strength_table.recent_share)
+RARE_LATELY = 0.03  # picked or banned in fewer of the last 90 days' pro games: "rare lately" (strength_table.recent_share)
 
 
 def data_label(coverage, recent):
@@ -74,31 +82,60 @@ class Scorer:
         self.value = np.where(self.strength > 0, scale[1], scale[0]) * self.strength - kappa * self.sd
         share = self.coverage / np.maximum(self.coverage.sum(1, keepdims=True), 1e-9)
         eligible = (self.coverage >= min_coverage) & (share >= MIN_SHARE)
+        if "soloq" in table:
+            eligible |= get("soloq") >= SOLOQ_SHARE
         none = ~eligible.any(1)
         eligible[none] = self.games[none] == self.games[none].max(1, keepdims=True)  # main role; never played: all
         self.eligible = eligible
         self.search_value = np.where(eligible, self.value, self.value - PENALTY)  # what search maximizes per slot
-        self.lane = self.duo = None
+        self.lane = self.duo = self.against = self.beside = None
         if pairs is not None:
             n = len(self.names)
             self.lane, self.duo = np.zeros((5, n, n)), np.zeros((n, n))  # lane[role, a, b]: a's edge over b
+            self.lane_sd, self.duo_sd = np.zeros((5, n, n)), np.zeros((n, n))  # only search.pick_confidence uses them
+            self.against, self.beside = np.zeros((n, n)), np.zeros((n, n))  # against[a, b]: a's edge over b
+            pairs = pairs if "sd" in pairs else pairs.assign(sd=0.0)
             for kind, p in pairs[pairs.a.isin(self.names) & pairs.b.isin(self.names)].groupby("kind"):
-                a, b, v = self.ids(p.a), self.ids(p.b), p.value.to_numpy()
-                if kind == "duo":
-                    self.duo[a, b] = v
+                a, b, v, sd = self.ids(p.a), self.ids(p.b), p.value.to_numpy(), p.sd.to_numpy()
+                if kind in ("against", "beside"):
+                    m = getattr(self, kind)
+                    m[a, b], m[b, a] = v, -v if kind == "against" else v
+                elif kind == "duo":
+                    self.duo_sd[:] = sd.max()  # a pair never seen is as uncertain as the least-played one
+                    self.duo[a, b], self.duo_sd[a, b] = v, sd
                 else:
-                    self.lane[ROLES.index(kind), a, b], self.lane[ROLES.index(kind), b, a] = v, -v
-            self.lane32 = self.lane.astype(np.float32)  # for the endgame solver's big matrices
+                    r = ROLES.index(kind)
+                    self.lane_sd[r] = sd.max()
+                    self.lane[r, a, b], self.lane[r, b, a] = v, -v
+                    self.lane_sd[r, a, b] = self.lane_sd[r, b, a] = sd
+            self.lane_net, self.duo_net = self.lane - self.against, self.duo - self.beside
+            self.lane32, self.against32 = self.lane_net.astype(np.float32), self.against.astype(np.float32)  # for the solver's big matrices
 
     def ids(self, names):
         return [self.ix[norm(n)] for n in names]
+
+    def team_themes(self, champs):
+        """champs: (n, k) champion ids. What each team's champions add next to each other, over every pair."""
+        return self.beside[champs[:, :, None], champs[:, None, :]].sum((1, 2)) / 2
+
+    def theme_edges(self, own, enemy):
+        """What each champion would add next to the picks `own` and against the picks `enemy`."""
+        return self.beside[:, own].sum(1) + self.against[:, enemy].sum(1)
+
+    def themes(self, c, r, own, enemy):
+        """Why a pick fits: its theme value with each teammate and against each enemy in another lane, in logits. own, enemy:
+        champion per role, -1 = open. [("with" or "into", champion id, value)], largest first. With lane, duo and rating this adds up."""
+        out = [("with", int(a), float(self.beside[c, a])) for q, a in enumerate(own) if a >= 0 and q != r and {q, r} != {3, 4}]
+        out += [("into", int(e), float(self.against[c, e])) for q, e in enumerate(enemy) if e >= 0 and q != r]
+        return sorted(out, key=lambda x: -abs(x[2]))
 
     def score_roles(self, blue, red):
         """blue, red: (n, 5) champion ids in role order. Blue win logit."""
         r = np.arange(5)
         z = self.side + self.value[blue, r].sum(1) - self.value[red, r].sum(1)
         if self.lane is not None:
-            z += self.duo[blue[:, 3], blue[:, 4]] - self.duo[red[:, 3], red[:, 4]] + self.lane[r, blue, red].sum(1)
+            z += self.duo_net[blue[:, 3], blue[:, 4]] - self.duo_net[red[:, 3], red[:, 4]] + self.lane_net[r, blue, red].sum(1)
+            z += self.team_themes(blue) - self.team_themes(red) + self.against[blue[:, :, None], red[:, None, :]].sum((1, 2))
         return z
 
     def team_value(self, champs, return_perm=False):

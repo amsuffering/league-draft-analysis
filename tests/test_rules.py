@@ -163,13 +163,26 @@ def test_data_label():
     assert [label(500, 0.2), label(50, 0.2), label(500, 0.01), label(50, 0.01)] == ["", "low: maybe", "rare lately", "low: maybe, rare lately"]
 
 
-def test_recent_share_skips_old_games_and_bans(games):
-    """The "rare lately" label: picks in the role over the last 90 days' games where the champion wasn't banned."""
+def test_recent_share_counts_bans_but_not_old_games(games):
+    """The "rare lately" label: picks in the role plus the role's part of the bans, over the last 90 days' games."""
     end = games.date.max() + pd.Timedelta(days=1)
     g = games[games.date >= end - pd.Timedelta(days=90)]
     c = g.blue_mid_champion.mode()[0]
-    banned = (g[[f"{s}_ban{i}" for s in ("blue", "red") for i in range(1, 6)]] == c).any(axis=1)
-    mid = (g.blue_mid_champion == c) | (g.red_mid_champion == c)
+    bans = [f"{s}_ban{i}" for s in ("blue", "red") for i in range(1, 6)]
+    banned = (g[bans] == c).any(axis=1).sum()
+    picks = {r: ((g[f"blue_{r}_champion"] == c) | (g[f"red_{r}_champion"] == c)).sum() for r in ROLES}
     share = recent_share(games, pd.Index([c, "Not A Champion"]), end)
-    assert share[0, 2] == pytest.approx(mid.sum() / (~banned).sum())
+    assert share[0, 2] == pytest.approx((picks["mid"] + banned * picks["mid"] / sum(picks.values())) / len(g))
     assert (share[1] == 0).all()
+
+
+def test_permanently_banned_champion_is_not_rare(games):
+    """Banned in every recent game, so never picked: the bans count for the roles it was played in before."""
+    end = games.date.max() + pd.Timedelta(days=1)
+    recent = games.date >= end - pd.Timedelta(days=90)
+    c = games[~recent].blue_bot_champion.mode()[0]
+    picks = [f"{s}_{r}_champion" for s in ("blue", "red") for r in ROLES]
+    changed = games.copy()
+    changed.loc[recent, picks] = games.loc[recent, picks].replace(c, "Someone Else")
+    changed.loc[recent, "blue_ban1"] = c
+    assert recent_share(changed, pd.Index([c]), end)[0, 3] > 0.5

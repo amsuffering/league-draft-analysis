@@ -6,8 +6,8 @@ S maximizes its win probability, F minimizes it. A pick commits a champion, and 
 end by the team's best assignment (flex picks), so search only chooses champions. Unavailable: picked,
 banned, and locked out by fearless (champions.fearless_locks), which count as extra bans.
 
-Three solvers. solve() is the one the recommend command uses: it has the lane counters and bot-sup duos learned from
-SoloQ, which passed the 2026 test. The other two are for additive scorers (champion strengths only), used by validate
+Three solvers. solve() is the one the recommend command uses: it has the lane counters, bot-sup duos and themes learned
+from SoloQ, which passed the 2026 test. The other two are for additive scorers (champion strengths only), used by validate
 and the tests:
 - minimax(): general. Scores every leaf with scorer.score (any scorer: pairwise terms later), all legal moves
   at the root, and deeper only the top PER_ROLE champions per (team, role that team can still fill). For an
@@ -187,7 +187,7 @@ def exact(scorer, draft, pool=None):
 class Lineups:
     """The role assignments worth considering for a list of teams: per team, those with the fewest ineligible slots."""
     champs: np.ndarray  # (rows, 5) champion ids in role order, rows of one team next to each other
-    value: np.ndarray  # strengths + bot-sup duo, minus the penalty for ineligible slots
+    value: np.ndarray  # strengths + bot-sup duo + themes among teammates, minus the penalty for ineligible slots
     team: np.ndarray  # which team each row belongs to
     bad: np.ndarray  # per team: ineligible slots
 
@@ -209,7 +209,7 @@ def lineups(scorer, fixed, added):
     bad = (~scorer.eligible[P, r]).sum(2)
     team, perm = np.where(bad == bad.min(1, keepdims=True))
     c = P[team, perm]
-    value = scorer.value[c, r].sum(1) + scorer.duo[c[:, 3], c[:, 4]] - PENALTY * bad.min(1)[team]
+    value = scorer.value[c, r].sum(1) + scorer.duo_net[c[:, 3], c[:, 4]] + scorer.team_themes(teams)[team] - PENALTY * bad.min(1)[team]
     return Lineups(c, value.astype(np.float32), team, bad.min(1))
 
 
@@ -219,7 +219,13 @@ def settled(scorer, s, f):
     q = s.value[:, None] - f.value[None]
     for r in range(5):
         q += scorer.lane32[r][s.champs[:, r]][:, f.champs[:, r]]
-    return np.minimum.reduceat(np.maximum.reduceat(q, s.starts(), axis=0), f.starts(), axis=1)
+    return np.minimum.reduceat(np.maximum.reduceat(q, s.starts(), axis=0), f.starts(), axis=1) + themes_between(scorer, s, f)
+
+
+def themes_between(scorer, s, f):
+    """(teams of s x teams of f): s's theme edge over f. The same whatever the roles (scorer.lane_net takes the lanes out again)."""
+    edge = scorer.against32[s.champs[s.starts()]].sum(1)  # each team of s against every champion
+    return sum(edge[:, c] for c in f.champs[f.starts()].T)
 
 
 def solve(scorer, draft):
@@ -296,6 +302,7 @@ def final_roles(scorer, draft):
     S, F = draft.team("S"), draft.team("F")
     s, f = (lineups(scorer, draft.picks[x], np.zeros((1, 0), int)) for x in (S, F))
     q = s.value[:, None] - f.value[None] + sum(scorer.lane32[r][np.ix_(s.champs[:, r], f.champs[:, r])] for r in range(5))
+    q += themes_between(scorer, s, f)
     j = q.max(0).argmin()
     i = q[:, j].argmax()
     return {S: s.champs[i], F: f.champs[j]}, scorer.side + float(q[i, j]) * (1 if S == "blue" else -1)
@@ -337,6 +344,8 @@ def recommend(scorer, draft, top=5, maybes=0):
             matchup["matchup"] = f"{scorer.lane[role, own[role], enemy[role]]:+.2f} vs {scorer.names[enemy[role]]}"
             if role >= 3:
                 matchup["matchup"] += f", {scorer.duo[own[3], own[4]]:+.2f} with {scorer.names[own[7 - role]]}"
+            why = scorer.themes(root[i], role, own, enemy)
+            matchup["themes"] = (f"{sum(v for _, _, v in why):+.2f}: " + ", ".join(f"{v:+.2f} {how} {scorer.names[c]}" for how, c, v in why[:2]))
         if rank >= top and not (scorer.eligible[root[i], role] and scorer.coverage[root[i], role] < LOW_DATA):
             continue
         cont = " → ".join(f"{s} {scorer.names[c]}" for s, c in zip(seq[1:], line[1:]))
@@ -610,8 +619,9 @@ def main():
           f"patch {args.patch or 'latest'}, kappa {args.kappa}. win% = {on_clock}'s win probability under best play by both "
           "teams (side + draft, equal teams, champion values strength - kappa x sd); coverage = recency-weighted pro games "
           f"of that champion-role, under {LOW_DATA:.0f} = low: maybe good, the data can't say; "
-          f"rare lately = picked in that role in under {RARE_LATELY:.0%} of the last 90 days' pro games where it wasn't banned; sd = uncertainty of its "
-          "strength (0.04 is ~1 win% point); matchup = its lane edge (and bot-sup duo) if the draft ends as in "
+          f"rare lately = picked in that role or banned in under {RARE_LATELY:.0%} of the last 90 days' pro games; sd = uncertainty of its "
+          "strength (0.04 is ~1 win% point); matchup = its lane edge (and bot-sup duo), themes = what it adds next to its other "
+          "teammates and into the enemies of other lanes, with the two biggest, if the draft ends as in "
           "then = best continuation.")
     print(table[:args.top].round(3).to_string())
     if len(table) > args.top:

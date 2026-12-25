@@ -153,34 +153,83 @@ def build_table(games, cs, strength, p_train, n_train, patch, offrole_w, end):
 
 
 def recent_share(games, names, end, days=90):
-    """champions x 5: share of the pro games in the `days` before `end` where the champion was picked in that role,
-    out of the games where it wasn't banned. Shows which strong ratings rest on games from before pros dropped the champion."""
+    """champions x 5: share of the pro games in the `days` before `end` where the champion was picked in that role or
+    banned. Shows which strong ratings rest on games from before pros dropped the champion. A ban means pros still rate
+    it. Bans name no role, so they're split like the champion's picks, or its older ones if it was never let through."""
     end = pd.Timestamp(end)
     g = games[(games.date < end) & (games.date >= end - pd.Timedelta(days=days))]
-    count = lambda cols: g[cols].stack().value_counts().reindex(names, fill_value=0).to_numpy(float)
-    bans = count([f"{s}_ban{i}" for s in ("blue", "red") for i in range(1, 6)])
-    picks = np.stack([count([f"{s}_{r}_champion" for s in ("blue", "red")]) for r in ROLES], 1)
-    return picks / np.maximum(len(g) - bans, 1)[:, None]
+    count = lambda g, cols: g[cols].stack().value_counts().reindex(names, fill_value=0).to_numpy(float)
+    by_role = lambda g: np.stack([count(g, [f"{s}_{r}_champion" for s in ("blue", "red")]) for r in ROLES], 1)
+    bans = count(g, [f"{s}_ban{i}" for s in ("blue", "red") for i in range(1, 6)])
+    picks = by_role(g)
+    split = np.where(picks.any(1, keepdims=True), picks, by_role(games[games.date < end]))
+    split /= np.maximum(split.sum(1, keepdims=True), 1)
+    return (picks + bans[:, None] * split) / max(len(g), 1)
 
 
 _CACHE = {}
 
 
-def load_pairs(cut=None):
-    """SoloQ pair table (soloq_pairs.py) from SoloQ games before `cut`, times the weight pro games gave it."""
-    from draft_analysis.model.soloq_pairs import fit_tables, table_path
+def soloq_share(names, cut, days=90, least=200):
+    """champions x 5: share of the champion's SoloQ games in the `days` before `cut` played in that role (0 under `least`
+    games). Says which roles exist when pros rarely show them: Scorer allows the common ones (SOLOQ_SHARE)."""
+    from draft_analysis.model.soloq_pairs import CHAMPS, SOLOQ
 
+    if cut not in _CACHE:
+        end = pd.Timestamp(cut or "2100")
+        if not cut:
+            end = pd.read_parquet(SOLOQ, columns=["date"]).date.max() + pd.Timedelta(days=1)
+        s = pd.read_parquet(SOLOQ, columns=CHAMPS, filters=[("date", "<", end), ("date", ">=", end - pd.Timedelta(days=days))])
+        _CACHE[cut] = [s[f"blue_{r}_champion"].value_counts().add(s[f"red_{r}_champion"].value_counts(), fill_value=0) for r in ROLES]
+    n = np.stack([c.reindex(names, fill_value=0).to_numpy(float) for c in _CACHE[cut]], 1)
+    total = n.sum(1, keepdims=True)
+    return np.where(total >= least, n / np.maximum(total, 1), 0)
+
+
+def theme_weight(cut=None):
+    """What pro games before `cut` say the themes (soloq_themes.py) count, as in the 2026 test: all of them valued with the
+    cut's own table, on top of the model's walk-forward predictions. The first use of a new games.parquet takes minutes."""
+    from draft_analysis.model.draft_model import cached_walk, setup
+    from draft_analysis.model.soloq_themes import learn_weight, load_themes, theme_values, themes_path
+    from draft_analysis.ratings.baseline import WARMUP_END
+
+    path = STRENGTH_DIR / f"themes_{themes_path(cut).parent.name}_{cut or 'all'}.npz"
+    if not path.exists():
+        if "walk" not in _CACHE:
+            ctx = setup()
+            _CACHE["walk"] = ctx[0], np.nan_to_num(cached_walk(ctx, SIGMA, REVERT, 0, "D", pairs=1))
+        games, (diff, draft, side) = _CACHE["walk"]
+        past = ((games.date >= WARMUP_END) & (games.date < (cut or "2100"))).to_numpy()
+        x = theme_values(games[past], load_themes(cut))
+        STRENGTH_DIR.mkdir(parents=True, exist_ok=True)
+        np.savez(path, weight=learn_weight(x, games.blue_win.to_numpy(float)[past], diff[past], (draft + side)[past]))
+    return float(np.load(path)["weight"])
+
+
+def load_pairs(cut=None):
+    """SoloQ pair table (soloq_pairs.py) from SoloQ games before `cut`, times the weight pro games gave it, and the themes
+    (soloq_themes.py: kinds "against" and "beside") times theirs. sd: the fit's uncertainty from the pair's number of games
+    (each tells p(1 - p) ~ 1/4) and its prior, on the same scale; not known for themes."""
+    from draft_analysis.model.soloq_pairs import FIRST_MONTH, SDS, fit_tables, table_path
+    from draft_analysis.model.soloq_themes import load_themes
+
+    if cut and cut < FIRST_MONTH:  # no SoloQ games yet
+        return pd.DataFrame({"kind": [], "a": [], "b": [], "value": [], "games": [], "sd": []})
     if not table_path(cut).exists():
         fit_tables([cut])
     t = pd.read_parquet(table_path(cut))
     load_fit(cut, pairs=True)
-    return t.assign(value=t.value * float(np.load(fit_path(cut, pairs=True))["pair_w"]))
+    w = float(np.load(fit_path(cut, pairs=True))["pair_w"])
+    prior = np.where(t.kind == "duo", SDS["duo"], SDS["lane"])
+    t = t.assign(value=t.value * w, sd=w / np.sqrt(t.games / 4 + 1 / prior ** 2))
+    themes = load_themes(cut)
+    return pd.concat([t, themes.assign(value=themes.value * theme_weight(cut), games=0, sd=0.0)], ignore_index=True)
 
 
 def load_table(cut=None, patch=None, games=None, pairs=False):
     """Strength table for `patch` (default: the latest patch in the data) from the fit before `cut`, and the
     fit's side term. Cached in data/strength/. pairs: from the fit with the SoloQ pairs, and load_pairs(cut) as a
-    third value: Scorer(*load_table(..., pairs=True))."""
+    third value: Scorer(*load_table(..., pairs=True)). The table then also has each role's SoloQ share (soloq_share)."""
     games = pd.read_parquet(PROCESSED_DIR / "games.parquet") if games is None else games
     patch = patch or patch_order(games)[-1]
     path = STRENGTH_DIR / f"table_{cut or 'all'}_{patch}{'_pairs' if pairs else ''}.parquet"
@@ -189,12 +238,16 @@ def load_table(cut=None, patch=None, games=None, pairs=False):
     end = cut or games.date.max() + pd.Timedelta(days=1)
     if path.exists():
         t = pd.read_parquet(path)
-        return t.assign(recent=recent_share(games, t.champion[::5], end).ravel()), side, *extra
-    if "cs" not in _CACHE:
-        _CACHE["cs"] = ChampionStates(games, reworks=False)
-    t = build_table(games, _CACHE["cs"], strength, p_train, n_train, patch, offrole_w, end)
-    t.to_parquet(path)
-    return t.assign(recent=recent_share(games, t.champion[::5], end).ravel()), side, *extra
+    else:
+        if "cs" not in _CACHE:
+            _CACHE["cs"] = ChampionStates(games, reworks=False)
+        t = build_table(games, _CACHE["cs"], strength, p_train, n_train, patch, offrole_w, end)
+        t.to_parquet(path)
+    names = t.champion[::5]
+    t = t.assign(recent=recent_share(games, names, end).ravel())
+    if pairs:
+        t["soloq"] = soloq_share(names, cut).ravel()
+    return t, side, *extra
 
 
 def data_note(cut=None, patch=None, pairs=False):

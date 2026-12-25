@@ -4,13 +4,14 @@ Full order relative to the first-pick team F and the other team S (rebuilt from 
 bans F S F S F S, picks F S S F F S, bans S F S F, picks S F F S. Values are minimax under the draft model,
 blue win logit (side + draft, equal teams), as in endgame.py.
 
-Lane counters and bot-sup duos count in every phase, so the two teams' values depend on each other.
+Lane counters, bot-sup duos and themes (what champions add next to each teammate and against each enemy) count in every
+phase, so the two teams' values depend on each other.
 
 Phase-2 bans (S F S F) are searched to the end of the draft over a pool of ~40 champions (pool()): those strong for a
 team as it stands, counters to what the enemy may still pick, and strong bot-sup pairs. All endgames after these bans
 share one table, and a ban is only tried if it hits the other team's winning plan (Phase2.holds), which loses nothing.
 tests/test_search.py checks it against brute force. The pool is the only approximation: a much wider one changed 40
-real states by 0.06 win% points on average, 0.6 at most.
+real states by 0.06 win% points on average, 0.6 at most (with themes, the value of 16 states: 0.08, 0.3 at most).
 
 Phase 1 (bans and picks 1-6) is too deep for that, so it's searched like a chess engine: shallow() tries the ROOT most
 promising moves and the enemy's WIDTH most promising replies, and position_value() judges the result directly: the
@@ -34,6 +35,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 import pandas as pd
+from scipy.special import ndtr
 
 from draft_analysis.engine.endgame import Draft, final_roles, lineups, open_roles, settled, solve, win_prob
 from draft_analysis.engine.endgame import recommend as endgame_recommend
@@ -50,6 +52,13 @@ POOL, COUNTERS, REPLIES, DUOS = 6, 14, 2, 10  # champions considered from the ph
 WIDE_POOL = dict(n=12, counters=16, replies=3, duos=25)
 GRID = 0.002  # phase-2 values are found to this many logits (0.05 win% points)
 KEEP = 10  # Phase2: speed only
+# pick_confidence: picks the best one beats with less than this probability count as tied with it. Judgment (2 to 1 odds:
+# about 2 win% points between two well-known champions). Labels only. Look again if the groups feel too wide or narrow.
+TIED = 2 / 3
+# pick_confidence: extra sd (logits) because two different picks also lead to different later picks. From the solver's full
+# lines in the last four picks of 185 real 2025 games: 0.17 fitted on half of them, and 0.15 left no bias on the other half
+# (without it, probabilities were 3 points too sure on average, 6 at S's 4th pick). Assumed to hold for the first six picks.
+LATER = 0.15
 PERMS_K = {k: np.array(list(itertools.permutations(range(5), k)), int).reshape(-1 if k else 1, k) for k in range(6)}
 
 
@@ -101,12 +110,12 @@ def roles_so_far(scorer, picks):
         team = np.full((len(P), 5), -1)
         np.put_along_axis(team, P, np.broadcast_to(c, P.shape), 1)
         bot, sup = team[:, 3], team[:, 4]
-        ways[side] = team, v + np.where((bot >= 0) & (sup >= 0), scorer.duo[bot, sup], 0)
+        ways[side] = team, v + np.where((bot >= 0) & (sup >= 0), scorer.duo_net[bot, sup], 0)
     (B, vb), (R, vr) = ways["blue"], ways["red"]
     q = vb[:, None] - vr[None]
     for r in range(5):
         b, e = B[:, None, r], R[None, :, r]
-        q = q + np.where((b >= 0) & (e >= 0), scorer.lane[r][b, e], 0)
+        q = q + np.where((b >= 0) & (e >= 0), scorer.lane_net[r][b, e], 0)
     i = q.min(1).argmax()
     return {"blue": B[i], "red": R[q[i].argmin()]}
 
@@ -119,23 +128,24 @@ def likely_roles(scorer, champs):
     team = np.full((len(P), 5), -1)
     np.put_along_axis(team, P, np.broadcast_to(c, P.shape), 1)
     bot, sup = team[:, 3], team[:, 4]
-    return team[(scorer.search_value[c, P].sum(1) + np.where((bot >= 0) & (sup >= 0), scorer.duo[bot, sup], 0)).argmax()]
+    return team[(scorer.search_value[c, P].sum(1) + np.where((bot >= 0) & (sup >= 0), scorer.duo_net[bot, sup], 0)).argmax()]
 
 
 def role_gains(scorer, roles, side):
     """(champion, role): what each champion adds to `side` as its next pick, in the roles still open (else -inf):
-    strength + edge over the enemy already in that lane + duo with a partner already picked.
+    strength + edge over the enemy already in that lane + duo with a partner already picked + themes with every pick so far.
     Flex picks keep their likeliest role here; the endgame solver settles them."""
     own, enemy = roles[side], roles["red" if side == "blue" else "blue"]
     out = np.full((len(scorer.names), 5), -np.inf)
+    themes = scorer.theme_edges(own[own >= 0], enemy[enemy >= 0])
     for r in np.flatnonzero(own < 0):
-        v = scorer.search_value[:, r].copy()
+        v = scorer.search_value[:, r] + themes
         if enemy[r] >= 0:
-            v += scorer.lane[r][:, enemy[r]]
+            v += scorer.lane_net[r][:, enemy[r]]
         if r == 3 and own[4] >= 0:
-            v += scorer.duo[:, own[4]]
+            v += scorer.duo_net[:, own[4]]
         if r == 4 and own[3] >= 0:
-            v += scorer.duo[own[3]]
+            v += scorer.duo_net[own[3]]
         out[:, r] = v
     return out
 
@@ -149,27 +159,29 @@ def pool(scorer, d, n=POOL, counters=COUNTERS, replies=REPLIES, duos=DUOS):
     """The champions worth considering in the rest of a draft with 3 picks per team, for each team and open role:
     the n best against every enemy that may end up in that lane and next to every possible duo partner, the best
     `replies` counters to each of the `counters` strongest champions the enemy could still put there, and the best
-    `duos` whole bot-sup pairs. Not a proof: check() measures what a wider pool changes."""
-    avail, V = d.available(len(scorer.names)), scorer.search_value
+    `duos` whole bot-sup pairs, all counting themes with the picks so far. Not a proof: check() measures what a wider
+    pool changes."""
+    avail = d.available(len(scorer.names))
+    values = {s: scorer.search_value + scorer.theme_edges(d.picks[s], d.picks[o])[:, None] for s, o in (("blue", "red"), ("red", "blue"))}
     may = {s: [[c for c in d.picks[s] if scorer.eligible[c, r]] for r in range(5)] for s in d.picks}
     opens = {s: open_roles(scorer, d.picks[s]) for s in d.picks}
     top = lambda v, k: avail[np.argsort(-v[avail], kind="stable")[:k]]
     zero, out = np.zeros(len(scorer.names)), set()
     for s, o in (("blue", "red"), ("red", "blue")):
-        edges = {}
+        edges, V, theirs = {}, values[s], values[o]
         for r in opens[s]:
-            edges[r] = [scorer.lane[r][:, e] for e in may[o][r]] + ([zero] if r in opens[o] or not may[o][r] else [])
-            mates = [scorer.duo[:, p] if r == 3 else scorer.duo[p] for p in may[s][7 - r]] if r >= 3 else []
+            edges[r] = [scorer.lane_net[r][:, e] for e in may[o][r]] + ([zero] if r in opens[o] or not may[o][r] else [])
+            mates = [scorer.duo_net[:, p] if r == 3 else scorer.duo_net[p] for p in may[s][7 - r]] if r >= 3 else []
             if not mates or 7 - r in opens[s]:
                 mates.append(zero)
             for edge, mate in itertools.product(edges[r], mates):
                 out |= set(top(V[:, r] + edge + mate, n))
             if r in opens[o]:
-                for e in top(V[:, r], counters):
-                    out |= set(top(V[:, r] + np.max(mates, 0) + scorer.lane[r][:, e], replies))
+                for e in top(theirs[:, r], counters):
+                    out |= set(top(V[:, r] + np.max(mates, 0) + scorer.lane_net[r][:, e], replies))
         if 3 in edges and 4 in edges:
             for bot, sup in itertools.product(edges[3], edges[4]):
-                pair = (V[:, 3] + bot)[avail, None] + (V[:, 4] + sup)[avail] + scorer.duo[np.ix_(avail, avail)]
+                pair = (V[:, 3] + bot)[avail, None] + (V[:, 4] + sup)[avail] + scorer.duo_net[np.ix_(avail, avail)]
                 np.fill_diagonal(pair, -np.inf)
                 i, j = np.unravel_index(np.argsort(-pair, axis=None)[:duos], pair.shape)
                 out |= set(avail[i]) | set(avail[j])
@@ -311,8 +323,8 @@ def greedy_move(scorer, picks, side, kind, avail):
 
 
 def position_value(scorer, st):
-    """Blue win logit of a phase-1 state, judged directly instead of played out. For each team: its picks' ratings, lanes
-    and duo, plus for every open role the mean of the PAR best champions left, counting the lane and duo already known.
+    """Blue win logit of a phase-1 state, judged directly instead of played out. For each team: its picks' ratings, lanes,
+    duo and themes, plus for every open role the mean of the PAR best champions left, counting the lane, duo and themes already known.
     Then the coming phase-1 picks in draft order, each worth what it gains over that mean, which is what makes first
     pick and the bans matter. The enemy's open roles know your picks, so an easily countered pick costs you."""
     avail = np.zeros(len(scorer.names), bool)
@@ -324,7 +336,8 @@ def position_value(scorer, st):
         filled, opened = np.flatnonzero(own >= 0), np.flatnonzero(own < 0)
         z += sign * scorer.search_value[own[filled], filled].sum()
         if own[3] >= 0 and own[4] >= 0:
-            z += sign * scorer.duo[own[3], own[4]]
+            z += sign * scorer.duo_net[own[3], own[4]]
+        z += sign * float(scorer.team_themes(own[None, filled])[0])
         g = gain[side] = role_gains(scorer, roles, side)
         g[~avail] = -np.inf
         par = -np.partition(-g[:, opened], PAR - 1, axis=0)[:PAR].mean(0)
@@ -332,7 +345,8 @@ def position_value(scorer, st):
         g[:, opened] -= par
     for r in range(5):
         if roles["blue"][r] >= 0 and roles["red"][r] >= 0:
-            z += scorer.lane[r][roles["blue"][r], roles["red"][r]]
+            z += scorer.lane_net[r][roles["blue"][r], roles["red"][r]]
+    z += scorer.against[np.ix_(*(roles[s][roles[s] >= 0] for s in ("blue", "red")))].sum()
     for letter, kind in ORDER[st.step:PHASE2_BANS]:
         if kind == "pick":
             side = st.team(letter)
@@ -393,21 +407,57 @@ def move_values(scorer, st):
     return shallow_moves(scorer, st)
 
 
+def pick_confidence(scorer, st, moves, z):
+    """How sure is the order of these picks? moves, z: champion ids and blue logits, as from move_values (any part of
+    them that includes the best). Returns, in the same order, the probability that the best pick is really better than
+    this one (0.5 = a coin flip), and a group number: 1 = tied with the best, 2 = tied with the best of the rest, ...
+
+    The error of the difference: both champions' ratings, the lanes and duos already known, and LATER for the picks that
+    follow. At the last pick, two champions for the same role differ in nothing else. The ratings' sd is about right on
+    later pro games (tests/test_uncertainty.py); the lanes' and duos' comes from the SoloQ fit, unchecked, because pro games
+    repeat too few pairs. The themes' own error isn't in it, and nor is what the model leaves out."""
+    side, kind = st.to_move()
+    assert kind == "pick", "bans aren't covered: a ban is worth the gap to the enemy's next choice, not one rating"
+    roles = roles_so_far(scorer, st.picks)
+    own, enemy = roles[side], roles["red" if side == "blue" else "blue"]
+    moves = np.asarray(moves, int)
+    r = role_gains(scorer, roles, side)[moves].argmax(1)
+    var = scorer.sd[moves, r] ** 2
+    if scorer.lane is not None:
+        var = var + np.where(enemy[r] >= 0, scorer.lane_sd[r, moves, enemy[r]], 0) ** 2
+        var += np.where((r == 3) & (own[4] >= 0), scorer.duo_sd[moves, own[4]], 0) ** 2
+        var += np.where((r == 4) & (own[3] >= 0), scorer.duo_sd[own[3], moves], 0) ** 2
+    value = np.asarray(z) * (1 if side == "blue" else -1)
+    settled = (lambda i: r == r[i]) if st.step == len(ORDER) - 1 else (lambda i: np.arange(len(r)) == i)
+    beats = lambda i: ndtr((value[i] - value) / np.sqrt(var[i] + var + np.where(settled(i), 0, LATER ** 2)))
+    p, group = beats(value.argmax()), np.zeros(len(moves), int)
+    while (group == 0).any():
+        best = np.where(group == 0, value, -np.inf).argmax()
+        group[(group == 0) & (beats(best) < TIED)] = group.max() + 1
+    return p, group
+
+
 def recommend(scorer, st, top=5):
     side, kind = st.to_move()
     if st.step >= ENDGAME_START:
-        return side, kind, endgame_recommend(scorer, st.draft(), top)[1]
+        t = endgame_recommend(scorer, st.draft(), top)[1]
+        z = np.log(t["win%"] / (100 - t["win%"])).to_numpy() * (1 if side == "blue" else -1)
+        p, group = pick_confidence(scorer, st, scorer.ids(t["pick"]), z)
+        return side, kind, t.assign(**{"best beats it": p, "group": group})
     moves, z = move_values(scorer, st)
     p = win_prob(z, side)
     order = np.argsort(-p, kind="stable")
     avail = np.zeros(len(scorer.names), bool)
     avail[st.draft().available(len(scorer.names))] = True
     fills = role_gains(scorer, roles_so_far(scorer, st.picks), side if kind == "pick" else "red" if side == "blue" else "blue")
+    sure = pick_confidence(scorer, st, moves, z) if kind == "pick" else None
     rows = []
     for rank, i in enumerate(order[:top]):
         c = int(moves[i])
         row = {"move": "no ban" if c == PASS else scorer.names[c], "win%": 100 * p[i],
                "drop": 100 * (p[i] - p[order[rank + 1]]) if rank + 1 < len(order) else np.nan}
+        if sure:
+            row |= {"best beats it": sure[0][i], "group": sure[1][i]}
         if c != PASS:  # the role it would fill: for picks our own, for bans the opponent's
             r = int(np.argmax(fills[c]))
             row |= {"role": ROLES[r], "strength": scorer.strength[c, r], "sd": scorer.sd[c, r], "coverage": scorer.coverage[c, r],
@@ -664,7 +714,8 @@ def main():
           "probability under best play by both teams (side + draft, equal teams, strength - kappa x sd). For a ban, "
           "role/strength/sd/coverage are the champion's for the opponent. sd = uncertainty of strength (0.04 is ~1 win% point); "
           f"coverage under {LOW_DATA:.0f} = low: maybe good, the data can't say; rare lately = "
-          f"picked in that role in under {RARE_LATELY:.0%} of the last 90 days' pro games where it wasn't banned.")
+          f"picked in that role or banned in under {RARE_LATELY:.0%} of the last 90 days' pro games."
+          + (" best beats it = probability that the top pick is really better than this one; same group = too close to call." if kind == "pick" else ""))
     print(table.round(3).to_string())
 
 

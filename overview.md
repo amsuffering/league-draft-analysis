@@ -185,6 +185,16 @@ Substituting the fitted count gives $m_{\mathrm{TK}}\approx 0.08^2(1022-1000.7)\
 
 The pro fit learns one weight $w_{\mathrm{pairs}}$ for the sum of the SoloQ counters and duos. In the October replay it was 0.9466. Tristana's term contributed $w_{\mathrm{pairs}}m_{\mathrm{TK}}\approx 0.9466\times0.1363\approx 0.1290$ logits. With every other term held fixed, adding this matchup moves TES from **55.66% to 58.82%**.
 
+### Themes: the rest of the draft
+
+*Added on December 24, 2026. The worked example in this document predates themes, so today's tool gives somewhat different numbers for it.*
+
+Lanes and bot-sup duos cover 5 of the 25 enemy pairs and 1 of the 10 pairs of teammates on each side. A **theme** covers the others: who a champion does well with and against, whatever their roles. Sylas into Malphite, for example.
+
+Most pairs have too few games to judge on their own. Champions that beat, lose to and win with the same others can be judged together. So the [theme model](draft_analysis/model/soloq_themes.py) takes the SoloQ results that champion strength, lanes and duos leave unexplained, and looks for patterns across all pairs at once. It keeps only patterns stronger than random results can produce. By October 2026 that was 14 against enemies and 4 with teammates. Each champion has some of every pattern, so there are no fixed groups.
+
+The pro games then set one weight for the whole term. Across 2026 it ran from 0.94 to 1.16, so pro results support the SoloQ values at about full size. The search adds the themes with every teammate and enemy to a champion's value.
+
 ## How the assistant chooses a move
 
 In **minimax**, each team chooses its best move assuming the opponent finds the strongest reply. Either side can have first pick, so the symbols below refer to pick order.
@@ -232,10 +242,10 @@ One jungle game left Lulu's rating there near zero. That beat her below-average 
 
 The assistant now checks **coverage**, a weighted count of pro games for a champion in a role. A game $k$ patches away has weight $\rho_k^2=e^{-2k/40}$, the square of the fraction of the rating carried forward. A game on the target patch counts as 1. A game 14 patches back counts as about 0.5.
 
-Normally a role needs at least 5 games by this count and at least 5% of that champion's total coverage. If no role qualifies, the tool keeps the most played role. A champion with no pro picks can fill any role. Two labels flag recommendations without changing their rank.
+Normally a role needs at least 5 games by this count and at least 5% of that champion's total coverage. A role also counts if it makes up at least 30% of the champion's SoloQ games over the previous 90 days. If no role qualifies, the tool keeps the most played role. A champion with no pro picks can fill any role. Two labels flag recommendations without changing their rank.
 
 - **low: maybe** means coverage below 100. This applied to 27% of top suggestions in the final pick phase.
-- **rare lately** means pros picked the champion in that role in fewer than 3% of games where it went unbanned over the previous 90 days.
+- **rare lately** means pros picked the champion in that role, or banned it, in fewer than 3% of games over the previous 90 days. Bans of a champion with several roles are split between them like its picks.
 
 ### Why does the assistant adjust the ratings?
 
@@ -299,7 +309,8 @@ Always predicting 50% costs $-\ln(0.5)\approx 0.6931$. **Accuracy** counts the f
 | Champion ratings and SoloQ pairs | 0.6848 | 55.4% |
 | Team strength | 0.5970 | 67.0% |
 | Team strength and champion ratings | 0.5914 | 67.6% |
-| Team strength, champion ratings and SoloQ pairs | **0.5903** | **67.9%** |
+| Team strength, champion ratings and SoloQ pairs | 0.5903 | 67.9% |
+| The same with themes | **0.5893** | **67.9%** |
 
 ## How reliable are the results?
 
@@ -313,8 +324,9 @@ Each of 2,000 samples gives one gain, the simpler model's log loss minus the mor
 | --- | ---: | ---: |
 | Add champion ratings to team strength | +0.00554 | +0.00366 to +0.00737 |
 | Then add SoloQ matchups and duos | +0.00119 | +0.00047 to +0.00193 |
+| Then add themes | +0.00096 | +0.00034 to +0.00167 |
 
-Both intervals lie above zero. The largest improvement still came from knowing who played. Adding team strength to side and first pick alone reduced log loss by about 0.094.
+All three intervals lie above zero. The largest improvement still came from knowing who played. Adding team strength to side and first pick alone reduced log loss by about 0.094.
 
 ### Do the percentages mean what they say?
 
@@ -334,7 +346,7 @@ This measures the full model on drafts that teams actually played. It cannot tel
 
 An earlier check used champion strengths alone. In 5,281 games in 2026, the teams' total regrets over the last four picks differed by more than two percentage points. The team with the larger total won 46.2% of the time. Adding SoloQ pairs left the top pick unchanged in only 20–30% of decisions. Both checks predate the fix for Fearless series crossing midnight. The current advice still needs its own check.
 
-**What might the model miss?** It rates Azir and Ryze mid, Pantheon jungle, and Jhin and Corki bot among the weakest picks in their roles. It has no direct measure of player comfort, engage, poke or scaling across the whole composition. The source of the disagreement with pros remains open.
+**What might the model miss?** It rates Azir and Ryze mid, Pantheon jungle, and Jhin and Corki bot among the weakest picks in their roles. It has no direct measure of player comfort. Themes capture engage, poke and similar traits only through pairs of champions, not across the whole composition. The source of the disagreement with pros remains open.
 
 ### What else has been tested?
 

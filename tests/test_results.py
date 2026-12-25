@@ -11,11 +11,13 @@ from draft_analysis.engine.scorer import Scorer
 from draft_analysis.engine.strength_table import fit_path, load_table
 from draft_analysis.model.draft_model import CACHE, paired_bootstrap
 from draft_analysis.paths import PROCESSED_DIR
-from draft_analysis.ratings.baseline import features, in_test, log_loss, walk_forward
+from draft_analysis.model.soloq_themes import learn_weight, theme_values, themes_path
+from draft_analysis.ratings.baseline import WARMUP_END, features, in_test, log_loss, walk_forward
 
 RUNS = {"ratings alone": ("D_all_s0_r0", 0.5970),
         "draft model v1": ("D_all_s0.12_r40.0", 0.5914),
-        "v1 + SoloQ pairs, the bar to beat": ("D_all_s0.12_r40.0_pr1n2949442", 0.5903)}
+        "v1 + SoloQ pairs": ("D_all_s0.12_r40.0_pr1n2949442", 0.5903)}
+THEMES = "v1 + SoloQ pairs + themes, the bar to beat", 0.5893
 CUT, PATCH = "2026-10-01", "16.20"
 
 
@@ -35,12 +37,24 @@ def predictions(games):
         diff, draft, _ = np.load(CACHE / f"{name}.npz")["out"]
         X["logit"] = np.nan_to_num(diff + draft)
         out[label] = walk_forward(games, X, ["logit", "blue_first_pick"])[0].to_numpy()
+    # Themes (soloq_themes.py): each month its own table and weight, from SoloQ and pro games before it
+    if not all(themes_path(f"2026-{m:02d}-01").exists() for m in range(1, 11)):
+        pytest.skip("theme tables not built")
+    diff, draft, side = np.nan_to_num(np.load(CACHE / f"{RUNS['v1 + SoloQ pairs'][0]}.npz")["out"])
+    y, month = games.blue_win.to_numpy(float), games.date.dt.strftime("%Y-%m-01")
+    p = out["v1 + SoloQ pairs"]
+    logit = np.log(p / (1 - p))
+    for m in sorted(set(month[in_test(games)])):
+        table = pd.read_parquet(themes_path(m))
+        past, now = ((games.date >= WARMUP_END) & (games.date < m)).to_numpy(), (month == m).to_numpy()
+        logit[now] += theme_values(games[now], table) * learn_weight(theme_values(games[past], table), y[past], diff[past], (draft + side)[past])
+    out[THEMES[0]] = 1 / (1 + np.exp(-logit))
     return out
 
 
 def test_2026_log_loss(games, predictions):
     t, y = in_test(games), games.blue_win.to_numpy()
-    assert {k: round(log_loss(y[t], p[t]), 4) for k, p in predictions.items()} == {k: want for k, (_, want) in RUNS.items()}
+    assert {k: round(log_loss(y[t], p[t]), 4) for k, p in predictions.items()} == {k: want for k, (_, want) in RUNS.items()} | dict([THEMES])
 
 
 def test_each_step_is_a_real_gain(games, predictions):
@@ -67,6 +81,7 @@ def test_tool_scores_drafts_like_the_model(games, pairs):
         pytest.skip("fit not cached")
     f = np.load(fit_path(CUT, pairs))
     t, side, *extra = load_table(CUT, PATCH, games, pairs=pairs)
+    extra = [p[~p.kind.isin(["against", "beside"])] for p in extra]  # the themes are added on top of the fit
     sc = Scorer(t.assign(strength=t.chain), side, *extra, kappa=0, scale=(1, 1))
     rows, blue, red = month_drafts(games, sc)
     assert len(rows) > 200

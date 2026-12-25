@@ -4,7 +4,9 @@ Only what the code can't show. How things work is in the module docstrings, data
 
 For the longer experiment write-ups that predate this summary, run `git show 178114a:design_notes.md` and search for the experiment.
 
-**Reading the numbers.** Log loss: lower is better. "Tuning" is 2024–25 with weekly refits, where draft model v1 scores **0.6029** and no draft terms 0.6083. "2026" is the test year (current numbers: `tests/test_results.py`). Gains are in log loss, [95% interval]. Flags belong to `draft_model` unless noted.
+**Reading the numbers.** Log loss: lower is better. "Tuning" is 2024–25 with weekly refits, where draft model v1 scores **0.6029** and no draft terms 0.6083. "2026" is the test year (current numbers: `tests/test_results.py`). Gains are in log loss, [95% interval]. Flags belong to `draft_model` unless noted. Those are raw scores. Since 2026-12-23 `tune` also rescales the overconfident ratings (`draft_model.rescale_ratings`) and that is the number to compare: v1 0.5988, with SoloQ pairs 0.5984, no draft terms 0.6038.
+
+**The refit trap.** To measure how wrong a forecast is, freeze it for the whole window. Weekly refits learn from a window's earlier games before predicting its later ones, which hides the error (seen sd 0.04 instead of 0.08). `tests/test_uncertainty.py` does it right.
 
 ## Player ratings
 
@@ -39,6 +41,8 @@ Rules from Arvind: a tier-2 player near the top 10 disqualifies a *ranking* (not
 | SoloQ strength smoothed over patches (4-patch half-life, 2.9M games, `data/soloq_prior_experiment/`) | Feb–Dec 2025, on top of the current model: +0.0002 [−0.0001, +0.0004], needed 0.0005. Rare picks, where it should help most: weight +0.28 [−0.41, +0.99], and 23% of shuffled champions reach it | not adopted; 2026 not spent. Look again with more pro games to learn the weight from. Aug–Dec alone gave +0.0005 [−0.0001, +0.0012], but that split was picked afterwards |
 | **SoloQ lane counters + bot-sup duos** (`--pairs 1`) | 2025: +0.0007 [+0.00002, +0.0013]. 2026: +0.0012 [+0.0005, +0.0019]. Shuffled champions never reach the weight in 300 tries | **in use**, the current bar |
 | SoloQ pairs matched to the patch or quarter | SoloQ gain (×1e-4): all patches +16.1, same quarter +3.4, same patch +0.3 | one value over all patches |
+| Champion classes: Riot's six, each pair on a team and against each other, 36 numbers | Three reviewers' tests on 2024–25: +0.0000 to +0.0001, upper ends 0.0003–0.0004, needed 0.0005. The one in the joint fit: +0.00008 ± 0.00024 | not adopted, closed. Whole-team fit from measured traits was a separate test, below |
+| Tuning on rescaled ratings (the raw rating difference delivers 0.78 of its size) | σ 0.12 stays joint best (0.08: 0.5988, 0.15: 0.5992, 0.25: 0.6019). SoloQ pairs +0.0004 over 2024–25, which is half without SoloQ data. Draft slope 0.90 ± 0.06, but 1.03 in 2024 and 0.74 in 2025 with fits frozen by month, unexplained | in `tune`. The 0.5903 bar already rescaled. The rating settings were chosen on raw scores and only partly rechecked |
 | All SoloQ pairs, plain or with embeddings (`data/embeddings_experiment/`) | Embeddings improved SoloQ predictions (+48e-4, lane + duo +21e-4). On 9,524 pro games in 2025 the gain over lane + duo was −0.00004 [−0.00076, +0.00068] | not adopted. Look again at the next test window |
 
 Intervals from the Laplace approximation (the fit's curvature) on learned weights are probably ~1.3× too narrow, judging by the shuffled-champion check.
@@ -51,14 +55,78 @@ SoloQ collection (Arvind): Platinum and up is fine as evidence, with higher elo 
 |---|---|---|
 | Do high ratings deliver in later games? (`next_patch.py`) | Below 0 yes (×1.1). Above 0 only partly: ×0.75 on 2024–25, ×0.55 on 2026 | `scorer.SCALE`, a stopgap. Prediction-neutral on 2026; it makes the shown values honest |
 | Why does the top fall short? (`top_causes.py`) | Not thin data, not old patches. Being counterpicked fits best but isn't significant (−0.20 [−0.57, +0.21]). Low power | no structural fix |
-| Do teams that deviate from the solver lose more? (`endgame validate`) | Yes, about as much as it says: slope 3.36 [2.26, 4.44], a right model gives 2.87 [2.02, 3.79]. Champion strengths only, whole endgames | A few games with a penalized role caused the erroneous “6–10× weaker” finding |
+| Do teams that deviate from the solver lose more? (`endgame validate`) | Yes, about as much as it says: slope 3.36 [2.26, 4.44], a right model gives 2.87 [2.02, 3.79]. Champion strengths only, whole endgames | says the ratings of late picks are the right size, **nothing about the solver**: with exact values, the teams' net regret is just the draft's final value minus its value at the start. The solver rests on the brute-force tests. A few games with a penalized role caused the erroneous “6–10× weaker” finding |
 | Is the table's uncertainty right? (`posterior.py`) | Full posterior draws give 1.01–1.03× the table's sd. Averaging over draws doesn't change the best move | keep the simple sd |
 | What do matchups change in the endgame? | The top pick stays the same in only 20–30% of decisions, and 27% of top picks rest on under 100 pro games | shown as "low: maybe" and a separate "maybe good" list |
 | Do pros agree with the search? (2026 games, with matchups) | 60 games, 2026-12-23. First-phase picks: median rank 18 of about 21, 3.8 points of regret. First bans: rank 8, 0.3 points (1.4 with the old play-outs, mostly noise). Phase-2 bans: rank 4, 0.6 points | doesn't say who is right |
-| Do high ratings deliver for champions pros have dropped? | Unproven: 1.41 [−0.64, 3.40] of the rating (996 picks), 0.90 [0.39, 1.33] for common ones | "rare lately" label |
+| Do high ratings deliver for champions pros have dropped? | 2024–25, the tool's own table: rare picks deliver 1.04 ± 0.22 of their rating, common ones 0.93 ± 0.07 (one standard error, a reviewer's run) | no discount. The "rare lately" label stays: pros pick rare champions when they've prepared them |
+| How sure is the order of the suggestions? | True strength strays from the table by sd 0.083 [0.061, 0.101] logits in the month after the fit, as much as the table claims. So the first five picks are usually ties | `search.pick_confidence`: P(the best beats this one) and tied groups. Lane counters' uncertainty comes from the SoloQ fit: pro games repeat too few pairs to check it |
+| Are the first-phase bans better than "ban the enemy's best champion"? (`data/ban_pilot/`, 150 games from 2025, rule fixed first) | By the model's own values, three bans together: +0.25 [+0.18, +0.33] points when both teams follow the tool, +0.87 [+0.67, +1.08] against the enemy's real picks. The simple rule is no better than not banning, because the best champion left is open to both teams. Second-phase bans: it loses 0.18 per ban, pros 0.38 | the search earns something, but less than the 0.5 points set beforehand |
+| Two moves ahead or one? (same runs) | Bans and picks: +0.07 [0.00, +0.15]. Bans alone: 0.00 [−0.07, +0.07] | two stays, by the rule (cut only if the upper end was under 0.1). No more work on depth |
+| Can SoloQ allow a role pros barely play? (`data/role_test/`, rule fixed first: at most 1 point fewer real teams given their real roles) | At 30% of the champion's SoloQ games: 2025 89.7 → 89.8%, 2026 91.3 → 90.7%, and 13 / 11% of the real picks that were forbidden become allowed. 20% passed on 2025 and failed on 2026 (88.3%). At 8% 2026 falls to 84.8%, because weak champions escape to roles where they're rated average. Capping them at their best proven role didn't rescue it | 30%, `scorer.SOLOQ_SHARE`. Pantheon and Zyra support are in, Annie support (12–13%) isn't |
 | Why did the first phase's win% jump at every step? | One greedy play-out per move was too noisy. Judging the position directly (`search.position_value`), two moves ahead: steps along the search's own best moves 2.1 → 0.3 points, drafts about as good (−0.08 ± 0.17 and −0.30 ± 0.28 points, near-exact phase-2 value) | adopted. Averaging 16–32 play-outs still jumped and took ~90 s per draft. Learned weights for the position didn't beat the plain formula (−0.03 ± 0.06) |
 
-Not measured: regret against results in phase 1 (needs far more games).
+Not worth measuring: regret against results in phase 1. For the reason in the solver row, it would mostly test the ratings again. What the search adds to a position varies by ~0.03 logits, which would take ~100,000 games to see. Which early picks are right is up to the blind review (`analysis/blind_review.py`).
+
+## Whole-team fit (own team: not adopted)
+
+Arvind's goal: how a champion fits its team, and how a team matches the whole enemy team. Champion traits come from SoloQ matches (`data/team_fit/`: damage by type, damage soaked, crowd control, protection, range), SoloQ says how team totals change the win rate, and one learned weight carries it to pro.
+
+**Its own pass rule** (Arvind, 2026-12-23; the numbers are Claude's, by Arvind's choice), instead of a 0.0005 gain on pro games: pros almost never draft lopsided teams, so pro games can't show what one costs, but the tool does draft them. All three must hold:
+- (a) It helps on later SoloQ games: at least 0.0002 on the last 20% by date, interval above 0.
+- (b) It doesn't hurt pro predictions: 2025, walk-forward, rescaled ratings. Learned weight above 0, best estimate at least −0.0003, lower end at least −0.0010.
+- (c) The tool stops drafting lopsided teams: at most 1.5× the pros' share, so 5.4%, on 1,500 teams. Lopsided = beyond the most extreme 1% of 2024 pro teams in magic share of damage (unless the enemy is squishy: Arvind), damage soaked by the two toughest champions, or immobilizations (`lopsided.py`). None of this uses the learned term. Pros 3.6%, tool 7.4% ± 1.0 (4.1% and 15.9% if squishy enemies count too).
+
+| try | (a) SoloQ | (b) pro 2025 | (c) lopsided |
+|---|---|---|---|
+| 1. bends and products of 8 team totals | +0.00075 [0.00065, 0.00086] | −0.00012 [−0.00036, +0.00011], weight +0.28 ± 0.33 | 5.5% ± 0.6: fails. No-frontline teams doubled |
+| 2. the same, minus what each champion does on any team (that part is SoloQ strength, not fit) | the same model | −0.00013 [−0.00027, +0.00001], weight −0.16 ± 0.40: fails | not run at a negative weight. At SoloQ size: 4.1% ± 0.9 (434 teams) |
+
+(± is one standard error.) Try 2 was designed after seeing try 1, and there is no third. The SoloQ size (weight 1) is about 3 standard errors away in both. Better-measured SoloQ weights don't help (try 1's term with weights up to September 2026, on 2024–25: +0.18 ± 0.15). SoloQ itself says 21% or 66% magic damage costs about 3 points against an even mix, and that one damage type hurts more against tanky teams, but only slightly.
+
+Team against team (trait totals against each other, one-sided damage × enemy tankiness): +0.00017 [0.00012, 0.00022] on top of own-team fit in SoloQ, under its 0.0002 bar. Specific pairs across lanes (Sylas into Malphite) are under "Themes" below.
+
+If it comes back: an own-team term fits into `endgame.lineups`, the endgame and phase-2 bans stay exact, and `data/team_fit/redraft.py` has a working first-phase shortcut. `search.pool` would need one too.
+
+## Themes (passed 2026, in the tool)
+
+Arvind, 2026-12-24: champions stand for themes that follow from their kits (Vayne: good against tanks, weak into dive and artillery), and picks reveal a team's theme, which raises or lowers the value of every later pick. A theme says which champions to consider, not that they are good. Arvind's second idea: find the groups from who champions win with and lose against. Work is in `data/themes/`. The table and the first two bullets were exploration, with no rule fixed beforehand. SoloQ gains are on the last 20% by date, on top of champion strength, lanes and bot-sup duos.
+
+| approach | later SoloQ games | |
+|---|---|---|
+| Hand-made themes, 14 from kits (`tags.py`, Claude's draft) | +0.00051 [0.00042, 0.00059] | random tags: −0.00001 |
+| 40 separate groups of similar champions | +0.00119 [0.00107, 0.00131] | |
+| Every pair on its own | +0.00138 [0.00130, 0.00146] | |
+| **Soft themes** (`cluster.py`): the patterns in the pair results that noise can't make, each champion with some of each | **+0.00201 [0.00187, 0.00215]** | contain about half of the tank, dive, engage, assassin and artillery tags |
+
+- **Pros' picks agree** (`picks.py`, 85,473 picks, no results used): pros lean towards champions that SoloQ results favour against revealed enemies in other lanes (+2.4 ± 0.1; −0.4 with another game's picks) and next to revealed teammates (+1.8 ± 0.2; −0.4).
+- **Pro results agree** (`soft.py`, 2024–25, one run): weight on the soft themes +0.53 ± 0.12, 2024 +0.62 ± 0.16, 2025 +0.45 ± 0.16, shuffled champions +0.12 ± 0.14. (± is one standard error.) Worth roughly 0.0005 log loss, right at the usual bar. **Not a walk-forward test:** the SoloQ games are later than the pro games.
+- Stacking the same theme doesn't pay by itself: dive with dive −0.07 ± 0.04 points per pair.
+
+- Teams of champions with *similar* results profiles do slightly worse than their pairs say (`stack.py`, SoloQ: −0.36 ± 0.05 points per sd). Arvind: generally you want to stack a theme. His themes are game plans (Malphite, Yasuo and Kai'Sa share one, but sit in different groups), so this doesn't settle it.
+- Champion groups for labels (`groups.py`, 12 groups): two random halves of the SoloQ games agree on them only partly (0.24, 1 = identical), no better for 6 to 20 groups. Use them as names, not in the model: soft themes predict better.
+
+**The test** (`RULES.txt`, written first; `asof.py`, `score.py`; Arvind approved using 2026). Tables from SoloQ games before each month, one weight learned on earlier pro games, on top of the current model:
+
+| | games | current model | with soft themes | gain |
+|---|---|---|---|---|
+| Dry run, April to December 2025 | 7,767 | 0.6021 | 0.6017 | +0.0004 [0.0000, 0.0008] |
+| **2026, run once** | 9,832 | 0.5903 | **0.5893** | **+0.0010 [0.0003, 0.0017]: passes** |
+
+On 2026, teammate pairs alone give +0.0007 [0.0003, 0.0012] and enemy pairs alone +0.0005 [0.0000, 0.0010]; three shuffled controls −0.0001 to 0.0000. The weight is 0.94 to 1.16, so pro games show the full SoloQ size. The embeddings test on 2025 (table above) probably failed for lack of SoloQ data: 2 patterns against enemies stood out from noise in April 2025, 14 in October 2026. This used up 2026 for this idea: any redesign waits for the reserved games.
+
+In the tool since 2026-12-24 (`soloq_themes.py`, `Scorer.themes`). A theme value doesn't depend on roles, so search counts it for every pair and takes it out of the lane and bot-sup tables. That keeps the endgame exact. Not tried: values per role pair, or a whole-team part on top (a separate thread works on both in `data/themes_next/`). Saved blind-review keys describe the tool before themes. On 60 real 2026 drafts the best pick changed in 53% of the first six picks and 58% of the last four. The tool agrees with pros no more than before (their pick ranks 18th against 19th, and 32nd both times). Search time is still under 0.1 s for a typical pick.
+
+## Plan for the reserved games
+
+Written 2026-12-23, before anyone looked at a result from `TEST_END` on. Open them once, on Arvind's word, with at least 5,000 games (about half a year). Fits are monthly and frozen, before the games they predict. Nothing is tuned on these games.
+
+| question | measure | reading |
+|---|---|---|
+| Are predicted draft edges the right size? | Draft slope, raw strengths, ratings rescaled on earlier games. One standard error at 5,000 games: ~0.12 | 0.75 or more: fine. 0.5 to 0.75: shrink `SCALE`. Below 0.5, or an interval reaching 0: draft edges can't be trusted as they are |
+| Is P(this pick beats that one) honest? | `tests/test_uncertainty.py` on these games | the interval contains the table's sd. It will be about twice as wide as on 2024–25 |
+| Do rare picks deliver like common ones? | Slope of each, as in the row above | discount rare ones only if they are clearly worse (interval of the difference below 0). Low power |
+| At most one new model term | Named, with its rule, before opening. Candidate: all SoloQ pairs (10–15% chance) | never a reason to open the games |
 
 ## Decided not to build for now
 
@@ -74,13 +142,14 @@ Not measured: regret against results in phase 1 (needs far more games).
 - **Patch notes:** an LLM extracts structured changes (champion, ability, size, buff or nerf) as a prior on the strength change. Test: does it beat "no change" on a patch's first days?
 - **Item changes:** effect on a champion = how often it builds the item × the size of the change.
 - **An asymmetric prior** instead of `SCALE`.
-- **"P(this pick really beats that one)"** per recommendation, from the posterior draws.
+
+Parked by the review of 2026-12-23: the three above, and tracking strength from patch to patch. Two ideas touch core decisions, so results go to Arvind first: a second column "against typical replies" (only if a cheap test shows replies matter by 0.5 points or more), and a champion-pool overlay on the page (only if comfort holds for the same player and champion over time).
 
 ## Open questions
 
-- **Role weights.** Does giving each player one-fifth of team strength hide differences in how much each role affects the outcome?
-- **Cross-role counters.** How can the model capture interactions like Sylas stealing Malphite's ultimate regardless of lane? The all-pairs experiment above left the value of individual counters unresolved.
-- **Unusual roles.** Could SoloQ play justify a labeled suggestion like Nasus jungle when pro games provide little evidence? Only pro picks currently determine role eligibility.
-- **Fearless series.** When is it worth saving a champion for a later game? Estimating that value requires modeling future drafts, the chance of reaching each game and which champions earlier drafts lock out.
+- **Role weights.** Does giving each player one-fifth of team strength hide differences in how much each role affects the outcome? A reviewer's test on 2024–25 found no gain (−0.0003 ± 0.0005). Dropped for now.
+- **Cross-role counters** such as Sylas stealing Malphite's ultimate regardless of lane (+5.8 ± 0.4 points in SoloQ): see "Themes".
+- **Unusual roles.** Roles that make up 30% of a champion's SoloQ games are now allowed. Rarer flexes like Annie support need the tool to tell "unproven" from "average": how should it rate a champion in a role with almost no pro games?
+- **Fearless series.** When is it worth saving a champion for a later game? With equal teams, almost never: locks hit both sides, and unlocking the best locked champion moves the next game by 0.15 points on average (a reviewer's estimate). Dropped unless teams get their own champion pools.
 - Which live feed could supplement manual draft entry?
 - Does Oracle's Elixir keep a player's id through a rename? If not, that player restarts at the default rating. About 1% of player slots have no id and fall back to the name.

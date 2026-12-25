@@ -19,6 +19,28 @@ def test_role_eligibility():
                    "Barely played": {"top"}, "Never played": set(ROLES)}  # main role; anything
 
 
+def test_common_soloq_role_is_allowed():
+    """A role pros barely play counts if it's 30% of the champion's SoloQ games."""
+    t = pd.DataFrame([("Pantheon", r, c, s) for r, c, s in zip(ROLES, (900, 150, 2, 0, 1), (0.4, 0.1, 0.15, 0.0, 0.35))],
+                     columns=["champion", "role", "coverage", "soloq"])
+    sc = Scorer(t.assign(strength=0.0, sd=0.1, games=t.coverage), 0.1)
+    assert [r for r, ok in zip(ROLES, sc.eligible[0]) if ok] == ["top", "jng", "sup"]
+
+
+def test_a_pick_is_worth_its_parts():
+    """Swapping one champion moves the win logit by what the page and the command line show for it: rating, lane, duo, themes."""
+    sc = make_scorer(np.random.default_rng(1), 30)
+    blue, red = np.arange(5), np.arange(5, 10)
+    for r in range(5):
+        def shown(c):
+            duo = sc.duo[c, blue[4]] if r == 3 else sc.duo[blue[3], c] if r == 4 else 0
+            return sc.value[c, r] + sc.lane[r, c, red[r]] + duo + sum(v for _, _, v in sc.themes(c, r, blue, red))
+        other = blue.copy()
+        other[r] = 20
+        change = sc.score_roles(other[None], red[None])[0] - sc.score_roles(blue[None], red[None])[0]
+        assert np.isclose(change, shown(20) - shown(r))
+
+
 def test_only_side_favours_blue():
     """Equal teams: swapping the two drafts flips everything except the side term."""
     rng = np.random.default_rng(0)
