@@ -19,6 +19,7 @@ const paths = {
   lock:'M5 10h14v11H5zM8 10V7a4 4 0 0 1 8 0v3m-4 5v2',
   group:'M3 4h7v6H3zm11 0h7v6h-7zM3 14h7v6H3zm11 0h7v6h-7z',
   info:'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M12 11v5m0-9v.3',
+  settings:'M4 7h9m6 0h1M4 17h1m6 0h9M19 7a3 3 0 1 1-6 0 3 3 0 1 1 6 0M11 17a3 3 0 1 1-6 0 3 3 0 1 1 6 0',
   undo:'M9 4 3 10l6 6M3 10h11q7 0 7 7v2',
   reset:'M3 4v6h6M4 9a8.5 8.5 0 1 1 .5 8',
   branch:'M6 3v13m0 0a2.5 2.5 0 1 1 0 5 2.5 2.5 0 1 1 0-5m0 0q0-5 6-5t6-7m-4 3 4-4 4 4',
@@ -65,7 +66,25 @@ const dateText = date => new Date(date + 'T12:00:00').toLocaleDateString('en-US'
 const league = g => g.league === 'WLDs' ? 'Worlds' : safe(g.league);
 const titleAttr = s => `aria-label="${safe(s)}" title="${safe(s)}"`;
 const disabled = condition => condition ? 'disabled' : '';
-const label = a => a?.label ? `<small class="alert" title="Low means little pro data, possibly good. Rare means pros rarely picked or banned it in this role in the last 90 days.">${safe(a.label)}</small>` : '';
+
+// Settings, remembered by the browser
+const settings = {
+  quick:['off','Skip the details: clicking a suggestion plays it right away'],
+  low_data:['on','Show “little data” labels'],
+  rare:['on','Show “rare lately” labels']
+};
+const on = key => (localStorage[key] ?? settings[key][0]) === 'on';
+const checkbox = (key, text=settings[key][1]) =>
+  `<label class="setting"><input type="checkbox" data-setting="${key}" ${on(key)?'checked':''}>${text}</label>`;
+const labels = {
+  low_data:['little data','Pros have played it too little in this role (under about 100 games’ worth) to trust its rating. It could be better or worse.'],
+  rare:['rare lately','Pros rarely picked or banned it in this role in the last 90 days.']
+};
+const labelsOf = a => Object.keys(labels).filter(k=>a?.[k] && on(k)).map(k=>labels[k]);
+const label = a => {
+  const list = labelsOf(a);
+  return list.length ? `<small class="alert" title="${list.map(l=>l[1]).join(' ')}">${list.map(l=>`<span>${l[0]}</span>`).join(', ')}</small>` : '';
+};
 
 async function api(url, body) {
   const res = await fetch('/api/' + url, body ? {
@@ -506,6 +525,7 @@ function renderResults() {
   const header = `<div class="between analysis-head">
     <h2>${icon('pulse',21)}${done()?'Draft summary':'Analysis'}</h2>
     ${replay()&&!done()?`<button data-do="blind" class="quiet">${icon(blind?'hidden':'eye',16)}${blind?'Show moves':'Hide moves'}</button>`:''}
+    <button class="quiet" data-do="settings" ${titleAttr('Settings')}>${icon('settings')}</button>
     <button class="quiet" data-do="help" ${titleAttr('How to read the analysis')}>${icon('info')}</button>
   </div>`;
   let body;
@@ -556,11 +576,11 @@ function show(title, html, type='') {
   if (!modal.open) modal.showModal();
   ($('#content input:not([type=checkbox])') || $('[data-do="close"]')).focus();
 }
-// The browser remembers whether clicking a suggestion plays it right away instead of showing its details
-const quick = () => localStorage.quick === 'on';
-const quickBox = text => `<label class="quick"><input type="checkbox" id="quick" ${quick()?'checked':''}>${text}</label>`;
 modal.addEventListener('change', e=>{
-  if (e.target.id==='quick') localStorage.quick = e.target.checked?'on':'off';
+  const key = e.target.dataset.setting;
+  if (!key) return;
+  localStorage[key] = e.target.checked?'on':'off';
+  renderResults();
 });
 function detail(id) {
   const r = answer(), option = id.startsWith('option:') && id.slice(7);
@@ -568,7 +588,7 @@ function detail(id) {
     Number.isInteger(+id) ? r.suggestions[+id] : lineupEntry(id);
   const fromBoard = a.side != null;
   const side = a.side || (r.kind==='ban'?opposite(r.side):r.side);
-  if (quick() && !fromBoard) return id==='actual' ? go(step()+1) : play(a.champion);
+  if (on('quick') && !fromBoard) return id==='actual' ? go(step()+1) : play(a.champion);
   show(a.champion || 'No ban',`
     ${a.champion ? `<div class="candidate"><span class="photo">${picture(a.champion)}</span>
       ${icon(a.role)}${roles[a.role]} · ${cap(side)}${!fromBoard&&r.kind==='ban'?' (denied)':''} ${label(a)}</div>` : ''}
@@ -581,13 +601,12 @@ function detail(id) {
       <div class="stat">Bot–support duo ${a.duo_with?'with '+safe(a.duo_with):''} ${point(a.duo)}</div>
       <div class="stat">Themes ${point(a.themes)}</div>
       ${reasons(a)?`<div class="why">${reasons(a)}</div>`:''}` : ''}
-    ${a.label?.includes('low')?'<p>Low: maybe good, with little pro data.</p>':''}
-    ${a.label?.includes('rare')?'<p>Rare lately. Pros rarely picked or banned this in this role in the last 90 days.</p>':''}
+    ${labelsOf(a).map(([name,text])=>`<p>${cap(name)}: ${text}</p>`).join('')}
     ${a.then ? `<p>Best continuation · ${safe(a.then)}</p>`:''}
     ${fromBoard ? '<button data-do="lineup" class="btn">View lineup</button>' :
       `<button class="btn primary" data-do="${id==='actual'?'advance':a.champion?'play':'pass'}" data-val="${safe(a.champion)}">
         ${id==='actual'?'Next move':(a.champion?(replay()?'Try ':cap(r.kind)+' ')+safe(a.champion):'No ban')}${icon('right',16)}</button>
-      ${quickBox('Don’t show this again: clicking plays the move right away. To undo, use the info button at the top of the analysis.')}`}`);
+      ${checkbox('quick','Don’t show this again: clicking plays the move right away. You can undo this in the settings at the top of the analysis.')}`}`);
 }
 function lineup() {
   const r = answer();
@@ -670,10 +689,9 @@ const help = () => `
   <p>Two picks are tied when the better one is less than 2 in 3 likely to really be better, given how uncertain the ratings and matchups are. It doesn't cover how uncertain the themes are, or what the model leaves out. Only the last four picks are grouped this way.</p>
   <h3>Champion value</h3>
   <p>Rating, lane matchup, bot–support duo and themes are approximate win% points. Themes are how well a champion fits its other teammates and fares into enemies in other lanes, learned from SoloQ. For bans, the values show what the opponent is denied. Dashes mean unavailable.</p>
-  <p><em>low: maybe</em> means little pro data, possibly good. <em>rare lately</em> means pros rarely picked or banned it in that role in the last 90 days.</p>
+  <p>${Object.values(labels).map(([name,text])=>`<em>${name}</em>: ${text}`).join('<br>')}</p>
   <h3>Controls</h3>
-  <p>← and → move through the draft. Press / to search. Hover a portrait for its estimated effect in each role it could play. Choose it to play a different move. Select an analysis row for details.</p>
-  ${quickBox('Skip the details: clicking an analysis row plays the move right away.')}`;
+  <p>← and → move through the draft. Press / to search. Hover a portrait for its estimated effect in each role it could play. Choose it to play a different move. Select an analysis row for details.</p>`;
 
 let loadingGame = 0;
 async function loadGame(row, i=0) {
@@ -714,6 +732,7 @@ const actions = {
   blind:()=>{blind=!blind;go(step());}, reveal:()=>{revealed=true;renderTransport();renderResults();},
   retry:()=>{failures.delete(requestKey(step()));go(step());},
   lineup, detail, help:()=>show('Reading the analysis',help()),
+  settings:()=>show('Settings',Object.keys(settings).map(k=>checkbox(k)).join('')),
   close:()=>{loadingGame++;modal.close();}, locks,
   lock:n=>{if (pendingLocks.has(n)) pendingLocks.delete(n); else pendingLocks.add(n);renderLocks();},
   unlock:()=>{pendingLocks.clear();renderLocks();},

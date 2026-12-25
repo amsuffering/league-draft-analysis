@@ -8,7 +8,7 @@ import pytest
 from draft_analysis.app import server
 from draft_analysis.data.ingest import ROLES
 from draft_analysis.engine.endgame import final_roles, win_prob
-from draft_analysis.engine.scorer import PENALTY
+from draft_analysis.engine.scorer import LOW_DATA, PENALTY, RARE_LATELY
 from draft_analysis.engine.search import ORDER, clear_best, move_values, pick_confidence
 from draft_analysis.paths import PROCESSED_DIR
 from draft_analysis.ratings.baseline import TEST_END
@@ -87,6 +87,16 @@ def test_soloq_only_roles_are_shown_apart(scorer):
     alone = server.possible_roles(scorer, [0])
     assert alone == {"possible_roles": {flex: ["mid"]}, "soloq_roles": {flex: ["sup"]}}
     assert server.possible_roles(scorer, [0, 1])["soloq_roles"] == {flex: [], support: []}
+
+
+def test_labels_are_about_the_role_the_champion_would_play(scorer):
+    r = int(scorer.search_value[30].argmax())
+    seen = lambda: {k: server.evaluate("blue", [None] * 6)["pool"]["C30"]["roles"][0][k] for k in ("role", "low_data", "rare")}
+    scorer.coverage, scorer.recent = np.zeros((2, *scorer.coverage.shape))  # little data in every other role
+    scorer.coverage[30, r], scorer.recent[30, r] = LOW_DATA, RARE_LATELY
+    assert seen() == {"role": ROLES[r], "low_data": False, "rare": False}
+    scorer.coverage[30, r], scorer.recent[30, r] = LOW_DATA - 1, RARE_LATELY / 2
+    assert seen() == {"role": ROLES[r], "low_data": True, "rare": True}
 
 
 def test_early_picks_are_options_without_an_order(scorer):

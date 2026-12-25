@@ -277,6 +277,7 @@ dialog .data-row {padding-inline:10px}
   .left {height:700px}
   #board .ban {max-height:50px}
   #analysis {height:735px}
+  .actual-bottom {flex-wrap:wrap}
   #pool {order:3;height:650px}
   .series {align-items:start;flex-direction:column;gap:8px}
 }
@@ -333,5 +334,6 @@ dialog .data-row {padding-inline:10px}
 .actual .leads {border-top:1px solid #354051;margin-top:12px;padding-top:10px}
 .tip-row .leads {grid-column:1/-1;margin-top:6px}
 #content .leads {margin:12px 0}
-.quick {display:flex;align-items:flex-start;gap:8px;margin-top:14px;color:var(--quiet);font-size:var(--small);cursor:pointer}
-.quick input {appearance:auto;flex:none;width:16px;height:16px;margin:1px 0 0;accent-color:var(--mint)}
+.setting {display:flex;align-items:flex-start;gap:8px;margin-top:14px;color:var(--quiet);font-size:var(--small);cursor:pointer}
+.setting input {appearance:auto;flex:none;width:16px;height:16px;margin:1px 0 0;accent-color:var(--mint)}
+.alert span {white-space:nowrap}

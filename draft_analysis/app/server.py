@@ -40,7 +40,7 @@ import requests
 from draft_analysis.data.ingest import ROLES
 from draft_analysis.engine.endgame import final_roles, win_prob
 from draft_analysis.engine.endgame import recommend as endgame_recommend
-from draft_analysis.engine.scorer import PENALTY, Scorer, data_label
+from draft_analysis.engine.scorer import LOW_DATA, PENALTY, RARE_LATELY, Scorer
 from draft_analysis.engine.search import (DEPTH, ENDGAME_START, ORDER, PASS, PERMS_K, PHASE2_BANS, WIDTH, State, clear_best, full_draft,
                                           game_state, move_values, pick_confidence, roles_so_far, shallow)
 from draft_analysis.engine.strength_table import fit_path, load_table, patch_order
@@ -236,7 +236,8 @@ def parts(sc, roles, side, c, r):
     return {"rating": POINTS * float(sc.value[c, r]), "lane": None if e < 0 else POINTS * float(sc.lane[r][c, e]),
             "lane_vs": None if e < 0 else sc.names[e], "duo": None if duo is None else POINTS * float(duo),
             "duo_with": None if mate < 0 else sc.names[mate], "themes": POINTS * sum(v for _, _, v in why) if why else None,
-            "why": [{"how": how, "champion": sc.names[x], "points": POINTS * v} for how, x, v in why[:3]], "label": data_label(sc.coverage[c, r], sc.recent[c, r])}
+            "why": [{"how": how, "champion": sc.names[x], "points": POINTS * v} for how, x, v in why[:3]],
+            "low_data": bool(sc.coverage[c, r] < LOW_DATA), "rare": bool(sc.recent[c, r] < RARE_LATELY)}
 
 
 def lineup(sc, roles):
