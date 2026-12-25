@@ -115,9 +115,9 @@ Arvind, 2026-12-24: champions stand for themes that follow from their kits (Vayn
 
 On 2026, teammate pairs alone give +0.0007 [0.0003, 0.0012] and enemy pairs alone +0.0005 [0.0000, 0.0010]; three shuffled controls −0.0001 to 0.0000. The weight is 0.94 to 1.16, so pro games show the full SoloQ size. The embeddings test on 2025 (table above) probably failed for lack of SoloQ data: 2 patterns against enemies stood out from noise in April 2025, 14 in October 2026. This used up 2026 for this idea: any redesign waits for the reserved games.
 
-In the tool since 2026-12-24 (`soloq_themes.py`, `Scorer.themes`). A theme value doesn't depend on roles, so search counts it for every pair and takes it out of the lane and bot-sup tables. That keeps the endgame exact. Saved blind-review keys describe the tool before themes. On 60 real 2026 drafts the best pick changed in 53% of the first six picks and 58% of the last four. The tool agrees with pros no more than before (their pick ranks 18th against 19th, and 32nd both times). Search time is still under 0.1 s for a typical pick.
+In the tool on 2026-12-24 (`soloq_themes.py`, `Scorer.themes`), replaced the same day by the improved version below. A theme value doesn't depend on roles, so search counts it for every pair and takes it out of the lane and bot-sup tables. That keeps the endgame exact. Saved blind-review keys describe the tool before themes. On 60 real 2026 drafts the best pick changed in 53% of the first six picks and 58% of the last four. The tool agrees with pros no more than before (their pick ranks 18th against 19th, and 32nd both times). Search time is still under 0.1 s for a typical pick.
 
-**Improving the soft themes** (`data/themes_next/`, 2026-12-24, rules written first; not in the tool, Arvind decides). Gains in log loss on the last 20% of SoloQ games, which were looked at twice. Settings were chosen on the 60–80% slice with the base refit on the first 60%: about 600 settings on pair sums, 25 whole-team variants, and more in the clustering study.
+**Improving the soft themes** (`data/themes_next/`, 2026-12-24, rules written first; pooled+ and lane pull are in the tool, see the end). Gains in log loss on the last 20% of SoloQ games, which were looked at twice. Settings were chosen on the 60–80% slice with the base refit on the first 60%: about 600 settings on pair sums, 25 whole-team variants, and more in the clustering study.
 
 | step | later SoloQ games | pro 2024–25, weight on the new part (not walk-forward, ± one standard error) | verdict |
 |---|---|---|---|
@@ -129,8 +129,21 @@ In the tool since 2026-12-24 (`soloq_themes.py`, `Scorer.themes`). A theme value
 
 - Walk-forward April to December 2025, over soft themes: pooled+ +0.00041 [−0.00005, 0.00089], which includes 0; role + lane pull +0.00062 [0.00005, 0.00119]; with the whole-team part +0.00035 [−0.00029, 0.00097]. Shuffled champions gain nothing.
 - Why soft themes were beaten: the sign-flipped null puts back noise the base fit had removed, so its edge (27–31) is above the clean one (about 25), and weak patterns below the edge still carry signal.
-- If pooled+ goes in, the 0.5893 in `tests/test_results.py` describes the old tables, and only the reserved games can test the new ones.
-- Clustering (`data/themes_next/clustering/`): groups add nothing to prediction. For labels, 6 groups with some champions left unassigned are reported to agree 0.73 between random halves (no saved log; picked from 84 settings). Don't read that as three times the 0.24 above: that one placed every champion, and this one drops the uncertain ones and uses kit traits, which are the same in both halves. The strongest teammate patterns pair opposites, so a game plan is a different thing from a group.
+- Clustering (`data/themes_next/clustering/`): groups add nothing to prediction. For labels, 6 groups agree 0.49 between random halves with every champion placed, against 0.37 for the method of `groups.py` at 6 groups (`stability_check.log`). Leaving out the 30% of champions without a clear home gives 0.73. Results simulated without pair effects give 0.03, so the kit traits don't create the agreement. The strongest teammate patterns pair opposites, so a game plan is a different thing from a group.
+
+**Built, 2026-12-24** (Arvind: build both): pooled+ and lane pull, from `soloq_themes.pooled` and `lane_pull`. The first version's tables are still made (`soft=True`), to compare the two on the reserved games. Walk-forward April to December 2025, 7,767 games, tables and weights from earlier games only:
+
+| | log loss | over the first version |
+|---|---|---|
+| Current model without themes | 0.6021 | |
+| First version (soft themes) | 0.6017 | |
+| Pooled+ | 0.6013 | +0.00044 [−0.00003, 0.00092] |
+| **Pooled+ and lane pull, in the tool** | **0.6011** | **+0.00062 [0.00012, 0.00114]** |
+
+- Lane pull over pooled+: +0.00018 [0.00003, 0.00034], its first pro result on its own. Not proof: the idea was picked after role + lane pull did well on the same months.
+- Not scored on 2026, which the first version used up. The 0.5893 in `tests/test_results.py` is the first version's.
+- The fit doesn't settle on one exact answer. Four times as many steps move a pair by about 0.1 win% points at most in the usual case, more with the little data of early 2025 (teammates in May 2025: correlation 0.82), with no change in what it predicts on later SoloQ games. So don't read much into 0.1 points on a single pair.
+- In the tool, against the first version, on 60 real 2026 drafts (picks only): the win chance moves by 1.0 points on average and 4.0 at most, the best pick changes in 38% of the first six picks and 43% of the last four, and pros' picks rank 17th and 32nd (before: 18th and 32nd). Speed is the same. The shortlist for second bans costs 0.13 points on average and 0.4 at most over 24 states (first version, same states: 0.10 and 0.5).
 
 ## Plan for the reserved games
 

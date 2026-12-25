@@ -208,7 +208,8 @@ def theme_weight(cut=None):
 
 def load_pairs(cut=None):
     """SoloQ pair table (soloq_pairs.py) from SoloQ games before `cut`, times the weight pro games gave it, and the themes
-    (soloq_themes.py: kinds "against" and "beside") times theirs. sd: the fit's uncertainty from the pair's number of games
+    (soloq_themes.py: kinds "against" and "beside") times theirs. The lane pull from the same file is part of a lane's or
+    duo's value, and shown apart in the column pull. sd: the fit's uncertainty from the pair's number of games
     (each tells p(1 - p) ~ 1/4) and its prior, on the same scale; not known for themes."""
     from draft_analysis.model.soloq_pairs import FIRST_MONTH, SDS, fit_tables, table_path
     from draft_analysis.model.soloq_themes import load_themes
@@ -223,7 +224,10 @@ def load_pairs(cut=None):
     prior = np.where(t.kind == "duo", SDS["duo"], SDS["lane"])
     t = t.assign(value=t.value * w, sd=w / np.sqrt(t.games / 4 + 1 / prior ** 2))
     themes = load_themes(cut)
-    return pd.concat([t, themes.assign(value=themes.value * theme_weight(cut), games=0, sd=0.0)], ignore_index=True)
+    themes["value"] *= theme_weight(cut)
+    t = t.merge(themes.rename(columns={"value": "pull"}), on=["kind", "a", "b"], how="left")
+    t["value"] += t.pull
+    return pd.concat([t, themes[themes.kind.isin(["against", "beside"])].assign(games=0, sd=0.0, pull=0.0)], ignore_index=True)
 
 
 def load_table(cut=None, patch=None, games=None, pairs=False):

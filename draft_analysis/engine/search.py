@@ -11,7 +11,7 @@ Phase-2 bans (S F S F) are searched to the end of the draft over a pool of ~40 c
 team as it stands, counters to what the enemy may still pick, and strong bot-sup pairs. All endgames after these bans
 share one table, and a ban is only tried if it hits the other team's winning plan (Phase2.holds), which loses nothing.
 tests/test_search.py checks it against brute force. The pool is the only approximation: a much wider one changed 40
-real states by 0.06 win% points on average, 0.6 at most (with themes, the value of 16 states: 0.08, 0.3 at most).
+real states by 0.06 win% points on average, 0.6 at most (with themes, the value of 24 states: 0.13, 0.4 at most).
 
 Phase 1 (bans and picks 1-6) is too deep for that, so it's searched like a chess engine: shallow() tries the ROOT most
 promising moves and the enemy's WIDTH most promising replies, and position_value() judges the result directly: the

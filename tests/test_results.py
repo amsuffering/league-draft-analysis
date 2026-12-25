@@ -17,6 +17,7 @@ from draft_analysis.ratings.baseline import WARMUP_END, features, in_test, log_l
 RUNS = {"ratings alone": ("D_all_s0_r0", 0.5970),
         "draft model v1": ("D_all_s0.12_r40.0", 0.5914),
         "v1 + SoloQ pairs": ("D_all_s0.12_r40.0_pr1n2949442", 0.5903)}
+# The first version of the themes. The tool's newer tables wait for the games after baseline.TEST_END: don't score them on 2026.
 THEMES = "v1 + SoloQ pairs + themes, the bar to beat", 0.5893
 CUT, PATCH = "2026-10-01", "16.20"
 
@@ -38,14 +39,14 @@ def predictions(games):
         X["logit"] = np.nan_to_num(diff + draft)
         out[label] = walk_forward(games, X, ["logit", "blue_first_pick"])[0].to_numpy()
     # Themes (soloq_themes.py): each month its own table and weight, from SoloQ and pro games before it
-    if not all(themes_path(f"2026-{m:02d}-01").exists() for m in range(1, 11)):
+    if not all(themes_path(f"2026-{m:02d}-01", soft=True).exists() for m in range(1, 11)):
         pytest.skip("theme tables not built")
     diff, draft, side = np.nan_to_num(np.load(CACHE / f"{RUNS['v1 + SoloQ pairs'][0]}.npz")["out"])
     y, month = games.blue_win.to_numpy(float), games.date.dt.strftime("%Y-%m-01")
     p = out["v1 + SoloQ pairs"]
     logit = np.log(p / (1 - p))
     for m in sorted(set(month[in_test(games)])):
-        table = pd.read_parquet(themes_path(m))
+        table = pd.read_parquet(themes_path(m, soft=True))
         past, now = ((games.date >= WARMUP_END) & (games.date < m)).to_numpy(), (month == m).to_numpy()
         logit[now] += theme_values(games[now], table) * learn_weight(theme_values(games[past], table), y[past], diff[past], (draft + side)[past])
     out[THEMES[0]] = 1 / (1 + np.exp(-logit))
@@ -81,7 +82,7 @@ def test_tool_scores_drafts_like_the_model(games, pairs):
         pytest.skip("fit not cached")
     f = np.load(fit_path(CUT, pairs))
     t, side, *extra = load_table(CUT, PATCH, games, pairs=pairs)
-    extra = [p[~p.kind.isin(["against", "beside"])] for p in extra]  # the themes are added on top of the fit
+    extra = [p[~p.kind.isin(["against", "beside"])].assign(value=p.value - p.pull) for p in extra]  # the themes are added on top of the fit
     sc = Scorer(t.assign(strength=t.chain), side, *extra, kappa=0, scale=(1, 1))
     rows, blue, red = month_drafts(games, sc)
     assert len(rows) > 200

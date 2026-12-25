@@ -20,7 +20,7 @@ Search calls this on millions of drafts, so everything is numpy gathers over an 
   on 2024-25: x1.13 below 0, x0.75 above; 2026 alone gives x1.16 / x0.55). scale=(1, 1) is the raw model, which
   the consistency checks against Model.predict_draft use.
 - pairs (strength_table.load_pairs): lane counters and bot-sup duos learned from SoloQ, already times the weight pro
-  games gave them. score_roles() adds them. Without roles, the two teams' assignments then depend on each other, so
+  games gave them, and pulled towards the pair's theme value when it has few games (soloq_themes.lane_pull). score_roles() adds them. Without roles, the two teams' assignments then depend on each other, so
   team_value() and score() refuse, and endgame.solve() / final_roles() settle both teams' roles together.
 - themes (soloq_themes.py, part of the same table): against[a, b] for enemies in different lanes, beside[a, b] for
   teammates other than bot-sup. Search counts them for every pair, whatever the roles, and takes them out of the lane and

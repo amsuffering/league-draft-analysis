@@ -191,9 +191,11 @@ The pro fit learns one weight $w_{\mathrm{pairs}}$ for the sum of the SoloQ coun
 
 Lanes and bot-sup duos cover 5 of the 25 enemy pairs and 1 of the 10 pairs of teammates on each side. A **theme** covers the others: who a champion does well with and against, whatever their roles. Sylas into Malphite, for example.
 
-Most pairs have too few games to judge on their own. Champions that beat, lose to and win with the same others can be judged together. So the [theme model](draft_analysis/model/soloq_themes.py) takes the SoloQ results that champion strength, lanes and duos leave unexplained, and looks for patterns across all pairs at once. It keeps only patterns stronger than random results can produce. By October 2026 that was 14 against enemies and 4 with teammates. Each champion has some of every pattern, so there are no fixed groups.
+Most pairs have too few games to judge on their own. Champions that beat, lose to and win with the same others can be judged together. So the [theme model](draft_analysis/model/soloq_themes.py) takes the SoloQ results that champion strength, lanes and duos leave unexplained, and looks for patterns across all pairs at once. Each champion has some of every pattern, so there are no fixed groups. The model also tracks how unsure it is about each champion's part, and shrinks weak patterns towards zero instead of dropping them.
 
-The pro games then set one weight for the whole term. Across 2026 it ran from 0.94 to 1.16, so pro results support the SoloQ values at about full size. The search adds the themes with every teammate and enemy to a champion's value.
+Themes also help with rare lane matchups. When a matchup has few SoloQ games, the tool used to assume that it is close to even. Now it leans towards what the two champions' themes suggest. The more games the matchup has, the less this matters.
+
+The pro games then set one weight for the whole term. Across 2026 it runs from 0.75 to 0.84, so pro results support most of the SoloQ size. The search adds the themes with every teammate and enemy to a champion's value.
 
 ## How the assistant chooses a move
 
@@ -310,7 +312,9 @@ Always predicting 50% costs $-\ln(0.5)\approx 0.6931$. **Accuracy** counts the f
 | Team strength | 0.5970 | 67.0% |
 | Team strength and champion ratings | 0.5914 | 67.6% |
 | Team strength, champion ratings and SoloQ pairs | 0.5903 | 67.9% |
-| The same with themes | **0.5893** | **67.9%** |
+| The same with themes (first version) | **0.5893** | **67.9%** |
+
+The tool now uses a second version of the themes, described above. It hasn't been scored on 2026, because those games already tested the first version. On April to December 2025 it improved log loss from 0.6017 to 0.6011. It was chosen after seeing results on those months, so treat that as encouraging, not as proof. The next proper test uses games from October 31, 2026 on.
 
 ## How reliable are the results?
 
