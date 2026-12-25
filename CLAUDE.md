@@ -43,4 +43,4 @@ The crawler runs only on the Hetzner box `league-crawler` (one API key): `./serv
 ## Working with this user
 
 - They have one undergraduate ML class and strong League knowledge. **Explain each technical term briefly the first time it appears** in a conversation or document, then use it freely. Skip explaining the game. When a result contradicts their League knowledge, assume the system is wrong until shown otherwise.
-- Commit only when asked. Match the existing code style: small modules, a docstring explaining *why*, no speculative features.
+- Commit finished work on your own, without asking. Match the existing code style: small modules, a docstring explaining *why*, no speculative features.
