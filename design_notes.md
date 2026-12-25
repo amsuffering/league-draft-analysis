@@ -49,6 +49,26 @@ Intervals from the Laplace approximation (the fit's curvature) on learned weight
 
 SoloQ collection (Arvind): Platinum and up is fine as evidence, with higher elo counting more through learned weights. Collect everything reachable, favour recent weeks, and keep adding patches. How many patches back to use isn't decided.
 
+## Size of the wins, newcomers, form (2026-12-24, confirmed on July to December 2025, off by default)
+
+Search on January 2024 to June 2025, then one run on July to December 2025 with the rule written down first (`score_hunt/RULES.md`; every setting tried is in `score_hunt/log.md`). Current model with themes and off-role term in both, weekly refits, home leagues and lane scale from earlier games only. **July to December 2025 is spent.** Nothing was scored on 2026.
+
+| step (`model/forecast.py`, `cached_walk(margins=1)`) | search, 12,945 games | confirmation, 3,799 games | verdict |
+|---|---|---|---|
+| Current model | 0.5951 | 0.6060 | |
+| **Joint fit** + how each game was won (one number from gold, towers, kills, vision..., mix learned on 2018–23) + newcomer curve + games on the picked champion | +0.0059 [+0.0042, +0.0076] | +0.0057 [+0.0031, +0.0083] | the bulk of the gain |
+| **+ second stage** (C1): newcomer curve again, team form with a 14-day half-life | +0.0082 [+0.0058, +0.0106] | **+0.0067 [+0.0029, +0.0105]** | **confirmed**. The step alone isn't: +0.0011 [−0.0009, +0.0033] |
+| **+ earlier games of the same series** (C2) | +0.0110 [+0.0084, +0.0138] | **+0.0082 [+0.0036, +0.0129]** | **confirmed**. The step alone isn't: +0.0015 [−0.0009, +0.0039] |
+
+- **It's the team side.** Joint fit, confirmation: ratings +0.0060 [+0.0033, +0.0087], draft −0.0003 [−0.0010, +0.0004]. With both teams equal, the tool's strengths hardly move (correlation 0.945, typical change 0.37 win% points; `strength_table.MARGINS`, off).
+- **Why better team strength hardly shows in the draft part:** it was controlled for already, and what the old ratings got wrong mostly averages out. They misjudged a matchup by 0.22 logits (sd), but a champion's teams on average by only 0.02 (150 champion-roles with 100+ picks). The moves go the right way: champions picked by teams the old ratings underrated lose strength (correlation −0.69; Azir mid −1.0 points, Skarner top +1.1). The draft part of a game moves by 0.05 logits, worth at most about 0.0003 even if every change were right. Search and confirmation together give +0.0002 [−0.0001, +0.0006], so the test can't tell a small improvement from none.
+- The margin needs its own champion terms. With shared ones, farm-heavy champions looked strong and the gain was gone (−0.0021).
+- With daily refits in both models, C1 gains +0.0062 and C2 +0.0091 on the search months. Form mostly catches up on games since the last weekly refit.
+- **Next candidate, not confirmed and not in the package:** lane slope × 2, half of each game's team average taken out of the lanes, `SIGMA_SKILL` 2, margin sees 0.3 of champion strength (`la=2,kap=0.5,skill=2,dm=0.3` in `score_hunt/r1.py` on the branch `t3/find-log-loss-improvement`, like all the experiment scripts). It makes the gaps between teammates smaller. C1 gains another +0.0011 [+0.0007, +0.0014] on 2019–23 and +0.0012 [+0.0004, +0.0020] on the search months. The lane slope was chosen on the search months, the rest on 2018–23. Every step away from it did worse on 2018–23.
+- **Patch notes** (wiki, 2022 on, direction and size read by rules): buffed champions do win more than the model expects, z 3.0 to 3.9, shuffled champions −2.1 to 2.2. Worth +0.0002 in log loss at most, +0.0001 inside the joint fit.
+- Tried, no gain: organisation, exact five, a player's own champions, blue side over time, series effect, margin given the win, more or less drift, slope per league, full-game stats per player (the shuffled control gains as much), champions allowed to jump when changed.
+- Leak in both models, not fixed because `data/leagues.py` is on the server: `home_leagues` picks a team's home league from the whole calendar year, later games included. 2,155 of 32,892 team-games change with the leak-free version (`score_hunt/homes.py` on the branch).
+
 ## Draft tool
 
 | question | result | verdict |
@@ -177,7 +197,7 @@ Written 2026-12-23, before anyone looked at a result from `TEST_END` on. Open th
 
 ## Ideas not tried
 
-- **Patch notes:** an LLM extracts structured changes (champion, ability, size, buff or nerf) as a prior on the strength change. Test: does it beat "no change" on a patch's first days?
+- **Patch notes:** rules that read the wiki found a real but tiny effect (above). An LLM could read sizes better, but the most it can add is small.
 - **Item changes:** effect on a champion = how often it builds the item × the size of the change.
 - **An asymmetric prior** instead of `SCALE`.
 

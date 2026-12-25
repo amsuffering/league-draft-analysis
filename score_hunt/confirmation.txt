@@ -1,0 +1,29 @@
+candidate vs full current model                  n= 3799  0.60595 -> 0.60029  gain +0.00566 [+0.00312, +0.00827]
+team side only (new ratings, old draft)          n= 3799  0.60595 -> 0.59999  gain +0.00596 [+0.00326, +0.00873]
+draft side only (new draft, on new ratings)      n= 3799  0.59999 -> 0.60029  gain -0.00030 [-0.00103, +0.00044]
+  current: accuracy 0.6628, Brier 0.2101, rating slope 0.77, draft slope 1.02 ± 0.14
+  new: accuracy 0.6673, Brier 0.2076, rating slope 0.71, draft slope 0.95 ± 0.13
+  different leagues                              n=  630  0.58208 -> 0.57453  gain +0.00754 [+0.00092, +0.01470]
+  same league                                    n= 3169  0.61070 -> 0.60541  gain +0.00528 [+0.00240, +0.00832]
+  game 1                                         n= 1645  0.58773 -> 0.58125  gain +0.00648 [+0.00272, +0.01014]
+  later games                                    n= 2154  0.61986 -> 0.61484  gain +0.00503 [+0.00172, +0.00842]
+  no 15-minute stats                             n=  300  0.63826 -> 0.64358  gain -0.00533 [-0.01259, +0.00200]
+  by month: 25-07:+77 25-08:+47 25-09:+85 25-10:+28 25-11:+17 25-12:-17
+  leagues that gain: 28 of 42; without the 3 best leagues (LIT, NLC, EM): +0.00420
+  last weights: career, form [-0.161 -0.122 -0.077 -0.053 -0.028 -0.009  0.311]  series: result, size, trust [ 0.227  0.233 -0.12 ]
+B, joint fit only vs current                     n= 3799  0.60595 -> 0.60029  gain +0.00566 [+0.00312, +0.00827]
+C1 vs current                                    n= 3799  0.60595 -> 0.59923  gain +0.00673 [+0.00290, +0.01046]
+C2, with same-series information vs current      n= 3799  0.60595 -> 0.59771  gain +0.00824 [+0.00362, +0.01293]
+B, games where every player has an id            n= 3739  0.60563 -> 0.60041  gain +0.00522 [+0.00238, +0.00800]
+C1, games where every player has an id           n= 3739  0.60563 -> 0.59959  gain +0.00604 [+0.00231, +0.00981]
+C2, games where every player has an id           n= 3739  0.60563 -> 0.59813  gain +0.00751 [+0.00299, +0.01217]
+C1 over B                                        n= 3799  0.60029 -> 0.59923  gain +0.00107 [-0.00094, +0.00326]
+C2 over C1                                       n= 3799  0.59923 -> 0.59771  gain +0.00151 [-0.00094, +0.00394]
+C1, first games                                  n= 1645  0.58773 -> 0.58063  gain +0.00710 [+0.00159, +0.01246]
+C1, later games                                  n= 2154  0.61986 -> 0.61343  gain +0.00644 [+0.00151, +0.01130]
+C2, later games                                  n= 2154  0.61986 -> 0.61076  gain +0.00911 [+0.00256, +0.01555]
+  current: accuracy 0.6628, Brier 0.2101, calibration slope 0.98 ± 0.04
+  C1: accuracy 0.6736, Brier 0.2072, calibration slope 0.99 ± 0.04
+  C2: accuracy 0.6707, Brier 0.2065, calibration slope 1.04 ± 0.05
+  C1 resampling whole weeks: +0.00672 [+0.00310, +0.01028]
+  C2 resampling whole weeks: +0.00828 [+0.00470, +0.01211]

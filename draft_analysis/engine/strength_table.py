@@ -39,11 +39,12 @@ from draft_analysis.paths import PROCESSED_DIR, versioned
 
 STRENGTH_DIR = versioned("strength")
 SIGMA, REVERT = 0.12, 40.0  # draft model v1: best of sigma 0.08-0.25 x revert 5-1000 on 2024-25, flat near the top
+MARGINS = False  # True: the fits also learn team strength from how games were won and player experience (draft_model --margins 1), saved next to the others
 OFFROLE = 90.0  # role-share half-life in days (90 and 365 tied in tuning)
 
 
 def fit_path(cut, pairs=False):
-    return STRENGTH_DIR / f"fit_{cut or 'all'}{'_themes' if pairs else ''}.npz"
+    return STRENGTH_DIR / f"fit_{cut or 'all'}{'_themes' if pairs else ''}{'_margins' if MARGINS else ''}.npz"
 
 
 def fit(cuts, pairs=False):
@@ -58,7 +59,7 @@ def fit(cuts, pairs=False):
 
     ctx = setup()
     games = ctx[0]
-    kwargs = model_kwargs(ctx, SIGMA, REVERT, offrole=OFFROLE, pairs=int(pairs))
+    kwargs = model_kwargs(ctx, SIGMA, REVERT, offrole=OFFROLE, pairs=int(pairs), margins=int(MARGINS))
     model = None
     STRENGTH_DIR.mkdir(parents=True, exist_ok=True)
     for cut in sorted(cuts, key=lambda c: c or "9999"):
@@ -224,7 +225,7 @@ def load_table(cut=None, patch=None, games=None, pairs=False):
     third value: Scorer(*load_table(..., pairs=True)). The table then also has each role's SoloQ share (soloq_share)."""
     games = pd.read_parquet(PROCESSED_DIR / "games.parquet") if games is None else games
     patch = patch or patch_order(games)[-1]
-    path = STRENGTH_DIR / f"table_{cut or 'all'}_{patch}{'_themes' if pairs else ''}.parquet"
+    path = STRENGTH_DIR / f"table_{cut or 'all'}_{patch}{'_themes' if pairs else ''}{'_margins' if MARGINS else ''}.parquet"
     strength, side, p_train, n_train, offrole_w = load_fit(cut, pairs)
     extra = (load_pairs(cut),) if pairs else ()
     end = cut or games.date.max() + pd.Timedelta(days=1)

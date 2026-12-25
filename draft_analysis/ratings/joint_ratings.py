@@ -48,6 +48,7 @@ ELO = 400 / np.log(10)  # 1 logit unit in Elo points
 # Chosen by 2024-25 walk-forward log loss (weekly refits). Skill units are logits per player.
 REVERT_MONTHS, SIGMA_SKILL, SIGMA_DEBUT, SIGMA_MOVE, SIGMA_LEAGUE = 120, 2.5, 1.8, 0.3, 1.0
 LANE_WEIGHT, SIGMA_STYLE, SIGMA_CHAMP = 1.0, 1.0, 0.3
+SIGMA_STYLE_MARGIN = 0.1  # champions' own effect on the margin. 0.2 predicts the same on January 2024 to June 2025
 LANE_FIT_END = WARMUP_END  # lane coefficients come from games before the tuning period
 
 
@@ -138,10 +139,14 @@ def lane_coefficients(idx, lanes):
 
 class Model:
     """Parameters: [skill per player-month (P), debut-league averages (L), lane style per player (NP),
-    champion lane strength per champion and role (NC), side]."""
+    champion lane strength per champion and role (NC), team terms (NT), champion styles in the margin (NM), side].
+
+    team_terms: games x NT matrix, blue - red, one learned weight per column (prior sd 1), counted with the ratings
+    (experience.py). margins: how each game was won, a second observation of rating difference + team terms + side
+    (margins.py), with margin_styles (games x NM) as its own champion terms. Both are off by default."""
 
     def __init__(self, idx, lanes=None, coef=None, lane_weight=LANE_WEIGHT, sigma_style=SIGMA_STYLE, sigma_champ=SIGMA_CHAMP,
-                 cs=None, sigma_draft=None, draft_revert=None, draft_jump=0.0, extra=()):
+                 cs=None, sigma_draft=None, draft_revert=None, draft_jump=0.0, extra=(), team_terms=None, margins=(), margin_styles=None):
         self.idx = idx
         P, L = idx.P, len(idx.leagues)
         NP = len(idx.debut) if lanes is not None else 0
@@ -153,8 +158,12 @@ class Model:
         # (presence features, matchup pairs; draft_model.py)
         self.X = sp.hstack([sp.csr_matrix(X) for X, _ in extra]).tocsr() if extra else None
         K = self.X.shape[1] if extra else 0
-        self.cs, self.draft0 = cs, P + L + NP + NC
-        N = P + L + NP + NC + S + K + 1
+        self.team = sp.csr_matrix(team_terms) if team_terms is not None else None
+        NT = self.team.shape[1] if self.team is not None else 0
+        NM = margin_styles.shape[1] if margins else 0
+        self.team0 = P + L + NP + NC
+        self.cs, self.draft0 = cs, self.team0 + NT + NM
+        N = self.draft0 + S + K + 1
         T = len(idx.tr_from)
         league_of_col = np.repeat(idx.debut_league, np.diff(np.r_[idx.debut, P]))
 
@@ -169,11 +178,12 @@ class Model:
                           shape=(nd, N))
         self.quad = [(D, wD), (B, np.full(nd, 1 / SIGMA_DEBUT ** 2))]  # prior terms 0.5 * w * (M @ theta)^2
         self.ridge = np.r_[np.zeros(P), np.full(L, 1 / SIGMA_LEAGUE ** 2), np.full(NP, 1 / sigma_style ** 2), np.full(NC, 1 / (sigma_champ or 1) ** 2),
-                           np.zeros(S), *[np.full(sp.csr_matrix(X).shape[1], 1 / sd ** 2) for X, sd in extra], 0.0]
+                           np.ones(NT), np.full(NM, 1 / SIGMA_STYLE_MARGIN ** 2), np.zeros(S), *[np.full(sp.csr_matrix(X).shape[1], 1 / sd ** 2) for X, sd in extra], 0.0]
         self.band = np.zeros((3, N))  # each player's month chain is tridiagonal: used as the CG preconditioner
         self.band[0, idx.tr_to] = -wD * phi
         self.band[2, idx.tr_from] = -wD * phi
-        blocks = [idx.A, sp.csr_matrix((idx.A.shape[0], L + NP + NC))]
+        n_games = idx.A.shape[0]
+        blocks = [idx.A, sp.csr_matrix((n_games, L + NP + NC)), *([self.team] if NT else []), sp.csr_matrix((n_games, NM))]
         if S:
             # Each champion-role's strength over patches is an Ornstein-Uhlenbeck chain around 0 (stationary sd
             # sigma_draft, time constant draft_revert patches), so few games on one patch borrow from its neighbours.
@@ -190,7 +200,14 @@ class Model:
             blocks.append(cs.W)
         if K:
             blocks.append(self.X)
-        self.A = sp.hstack(blocks + [np.ones((idx.A.shape[0], 1))]).tocsr()
+        self.A = sp.hstack(blocks + [np.ones((n_games, 1))]).tocsr()
+
+        self.margins = []
+        for value, a, sd in margins:
+            rows = np.flatnonzero(np.isfinite(value))
+            strength = self.A[:, :self.team0 + NT]  # not the draft: champions have their own terms here
+            M = sp.hstack([a * strength[rows], margin_styles[rows], sp.csr_matrix((len(rows), S + K)), np.full((len(rows), 1), a)]).tocsr()
+            self.margins.append((rows, M, np.full(len(rows), 1 / sd ** 2), value[rows]))
 
         self.lane_game = np.zeros(0, int)
         if lanes is not None:
@@ -214,6 +231,9 @@ class Model:
         quad = [(M, w, 0.0) for M, w in self.quad]
         if nl:
             quad.append((self.Z[:nl], self.wZ[:nl], self.z[:nl]))
+        for rows, M, w, value in self.margins:
+            k = int(np.searchsorted(rows, n_train))
+            quad.append((M[:k], w[:k], value[:k]))
         A = self.A[:n_train]
         quad = [(M, M.T.tocsr(), M.multiply(M).T.tocsr(), w, t) for M, w, t in quad]
         return A, A.T.tocsr(), A.multiply(A).T.tocsr(), quad
@@ -267,8 +287,11 @@ class Model:
         self.theta = theta
 
     def predict(self, rows):
-        """Rating difference (blue - red, logits, without the side term) for games `rows`."""
-        return self.idx.A[rows] @ self.theta[:self.idx.P]
+        """Rating difference (blue - red, logits, team terms included, without the side term) for games `rows`."""
+        out = self.idx.A[rows] @ self.theta[:self.idx.P]
+        if self.team is not None:
+            out += self.team[rows] @ self.theta[self.team0:self.team0 + self.team.shape[1]]
+        return out
 
     def predict_draft(self, rows):
         """The draft's contribution (blue - red champion-role strengths, logits) for games `rows`."""
