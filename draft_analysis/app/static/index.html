@@ -19,6 +19,7 @@
     <nav aria-label="Draft mode">
       <button data-do="pro">Pro draft</button>
       <button data-do="own">Own draft</button>
+      <button data-do="review">Blind review</button>
     </nav>
     <div id="context"></div>
   </div></header>
@@ -51,12 +52,14 @@
         <div id="pool-action"></div>
       </section>
       <section class="panel" id="analysis" aria-label="Analysis"></section>
+      <section class="panel" id="review" aria-label="Blind review"></section>
     </div>
   </main>
   <dialog id="modal" aria-labelledby="modal-heading">
     <div class="between"><h2 id="modal-heading"></h2><button data-do="close" data-icon="x" aria-label="Close"></button></div>
     <div id="content"></div>
   </dialog>
+  <div role="tooltip" id="tip" hidden></div>
   <div role="status" class="sr" id="announce"></div>
 </body>
 </html>

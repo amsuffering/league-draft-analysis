@@ -41,7 +41,7 @@ function icon(name, size=18) {
   return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" aria-hidden="true" ${style}><path d="${glyphs[name] || paths[name]}"/></svg>`;
 }
 document.querySelectorAll('[data-icon]').forEach(el => el.innerHTML = icon(el.dataset.icon));
-for (const [action, name] of [['pro','trophy'], ['own','swords']]) {
+for (const [action, name] of [['pro','trophy'], ['own','swords'], ['review','hidden']]) {
   $(`[data-do="${action}"]`).insertAdjacentHTML('afterbegin', icon(name));
 }
 
@@ -68,7 +68,7 @@ const dateText = date => new Date(date + 'T12:00:00').toLocaleDateString('en-US'
 const league = g => g.league === 'WLDs' ? 'Worlds' : safe(g.league);
 const titleAttr = s => `aria-label="${safe(s)}" title="${safe(s)}"`;
 const disabled = condition => condition ? 'disabled' : '';
-const label = a => a?.label ? `<small class="alert" title="Low means little pro data, possibly good. Rare means rarely picked by pros in the last 90 days.">${safe(a.label)}</small>` : '';
+const label = a => a?.label ? `<small class="alert" title="Low means little pro data, possibly good. Rare means pros rarely picked or banned it in this role in the last 90 days.">${safe(a.label)}</small>` : '';
 
 async function api(url, body) {
   const res = await fetch('/api/' + url, body ? {
@@ -92,15 +92,15 @@ function requestKey(i, compare=replay()) {
 }
 const answer = (i=step()) => cache.get(requestKey(i));
 async function evaluate() {
-  if (busy) return;
+  if (busy || draft.review) return;  // a blind review must not show or fetch the tool's view
   const i = step();
   const queue = [i];
   if (i < draft.moves.length) queue.push(i+1);
-  // On a jump into the early picks, trace the previous picks after prefetch.
-  if (replay() && catalog.order[i]?.kind==='pick') {
-    for (let j=i-1; j>=0 && catalog.order[j].kind==='pick' && j<12; j--) queue.push(j);
-  }
-  const target = queue.find(n => !answer(n) && !failures.has(requestKey(n)));
+  // Then fill in the chart: earlier steps skipped by a jump or fast stepping, the slow second bans last.
+  const slow = n => catalog.order[n].kind==='ban' && n>=12;
+  const skipped = Array.from({length:i},(_,n)=>i-1-n).filter(n => !historyPoints.has(requestKey(n,false)))
+    .sort((a,b) => slow(a)-slow(b));
+  const target = [...queue.filter(n => !answer(n)), ...skipped].find(n => !failures.has(requestKey(n)));
   if (target == null) return;
   const key = requestKey(target);
   // A branch has the same history as the replay until the first change.
@@ -130,8 +130,14 @@ function setDraft(next, i=next.step) {
   started = Date.now();
   renderHeader();
   renderTransport();
-  renderResults();
-  renderPool();
+  $('main').classList.toggle('reviewing', !!draft.review);
+  if (draft.review) {
+    hideTip();
+    renderReview();
+  } else {
+    renderResults();
+    renderPool();
+  }
   $('#announce').textContent = done() ? 'Draft complete' :
     `Step ${i+1}. ${cap(current().side)} ${current().kind}.`;
   evaluate();
@@ -155,9 +161,12 @@ function play(name) {
 
 function renderHeader() {
   const manual = draft === own;
-  $('[data-do="pro"]').setAttribute('aria-pressed', !manual);
+  $('[data-do="pro"]').setAttribute('aria-pressed', !manual && !draft.review);
+  $('[data-do="review"]').setAttribute('aria-pressed', !!draft.review);
   $('[data-do="own"]').setAttribute('aria-pressed', manual);
-  $('#context').innerHTML = manual ? `
+  $('#context').innerHTML = draft.review ? `
+    <span>Patch ${safe(draft.review.patch)}</span><span class="divider"></span>
+    <b>${review.positions.filter(p=>p.answered).length} of ${review.positions.length} answered</b>` : manual ? `
     <span>Patch ${safe(catalog.patch)}</span><span class="divider"></span>
     First pick <div class="switch">${['blue','red'].map(s =>
       `<button data-do="first" data-val="${s}" class="${s}" aria-pressed="${draft.first === s}" ${disabled(draft.moves.length)}>${cap(s)}</button>`).join('')}</div>
@@ -171,6 +180,7 @@ function turnLabel({i,side,kind,number}) {
   return `Step ${i+1}, ${side} ${kind} ${number}` + (played ? ', ' + (draft.moves[i] || 'no ban') : '');
 }
 function renderTransport() {
+  if (draft.review) return renderReviewTransport();
   const i = step(), t = current(), manual = !replay();
   const jump = (to, glyph, name, cls='', content=icon(glyph)) =>
     `<button class="btn ${cls}" data-do="go" data-val="${to}" ${titleAttr(name)}
@@ -200,19 +210,25 @@ function lineupEntry(name) {
     }
   }
 }
+// A flex pick has several until its team settles them; a complete draft has one each.
+const possibleRoles = (name, a) => (draft.review || answer())?.possible_roles?.[name] || (a ? [a.role] : []);
+const roleTags = list => list.length===5 ? 'Any role' :  // no pro games to tell from
+  list.map(r=>`<span title="${roles[r]}">${icon(r,13)}${list.length<3?roles[r]:''}</span>`).join('');
+// Roles played in SoloQ that the tool doesn't allow
+const soloqTags = list => list?.length ? `<span class="soloq" title="Also played in SoloQ: ${list.map(r=>roles[r]).join(', ')}. The tool doesn’t consider it.">SoloQ ${list.map(r=>icon(r,13)).join('')}</span>` : '';
 const odd = name => answer()?.odd_picks?.includes(name);
 function slot(t) {
   const {i,code,kind} = t, active = i === step(), past = i < step();
   const name = draft.moves[i], pick = kind === 'pick';
   const a = past && pick && lineupEntry(name);
-  const attrs = `data-do="go" data-val="${i}" ${titleAttr(turnLabel(t))} ${disabled(i>draft.moves.length)}`;
+  const attrs = `data-do="go" data-val="${i}" ${titleAttr(turnLabel(t))} ${disabled(draft.review || i>draft.moves.length)}`;
   if (!pick) return `<button ${attrs} class="ban ${active?'active':''} ${past?name?'taken':'pass':''}">
     ${past ? (name ? picture(name) : 'Pass') : icon('ban',16)}</button>`;
   return `<button ${attrs} class="pick ${active?'active':''} ${past?'taken':''}">
     <b>${code}</b>
     ${past ? `<span class="pick-img">${picture(name)}</span>
       <span class="pick-copy"><strong>${safe(name)}</strong>
-      <small>${a ? icon(a.role,13)+roles[a.role] : '…'}${odd(name)?'<em>Odd role</em>':''}</small></span>`
+      <small>${roleTags(possibleRoles(name,a)) || '…'}${soloqTags((draft.review || answer())?.soloq_roles?.[name])}${odd(name)?'<em>Odd role</em>':''}</small></span>`
       : active ? `<span>${icon('swords',17)}Picking</span>` : icon('crest',27)}
     </button>`;
 }
@@ -235,16 +251,16 @@ function renderChart() {
   const result = answer(), win = result?.blue_win;
   const range = Math.max(10, ...data.map(d=> Math.ceil(Math.abs((d?.blue_win??50)-50)/5)*5));
   const y = p => 44 - (p-50)/range*38;
-  let graph = '';
+  let graph = '', before;
   data.forEach((d,i) => {
     if (!d) return;
     const x = i*20, h = y(d.blue_win);
-    const last = data[i-1], active = i===step();
-    if (last) {
-      const prev = y(last.blue_win);
-      graph += `<path d="M${x-20} ${prev} L${x} ${h}V88H${x-20}Z" fill="url(#shade)"/>
-        <path d="M${x-20} ${prev} L${x} ${h}" stroke="var(--blue)" stroke-width="2"/>`;
+    const active = i===step();
+    if (before) {  // the last known point, also across steps still being evaluated
+      graph += `<path d="M${before} L${x} ${h}V88H${before[0]}Z" fill="url(#shade)"/>
+        <path d="M${before} L${x} ${h}" stroke="var(--blue)" stroke-width="2"/>`;
     }
+    before = [x,h];
     if (active) graph += `<path d="M${x} 0V88" stroke="var(--blue)" stroke-dasharray="3 3"/>`;
     graph += `<circle cx="${x}" cy="${h}" r="${active?5:3}" fill="${active?'white':'var(--blue)'}">
       <title>After ${i} moves · ${approx(d.blue_win,d.quality==='rough')}%</title></circle>`;
@@ -274,6 +290,7 @@ function renderPool() {
 }
 const normalize = s => s.toLowerCase().replace(/[^\p{L}\d]/gu,'');
 function renderGrid() {
+  hideTip();
   const filter = normalize($('#filter').value), cls = $('#classes').value;
   const gone = new Map(draft.fearless.map(n=>[n,'locked']));
   draft.moves.slice(0,step()).forEach((name,i) => gone.set(name,catalog.order[i].kind==='pick'?'picked':'banned'));
@@ -283,7 +300,7 @@ function renderGrid() {
   const cell = c => {
     const status = gone.get(c.name);
     const caption = [c.name, status, c.roles.map(r=>roles[r]).join(', '), c.classes.join(', ')].filter(Boolean).join(' · ');
-    return `<button class="champ ${status||''}" data-do="play" data-val="${safe(c.name)}" ${titleAttr(caption)} ${disabled(status||done())}>
+    return `<button class="champ ${status||''}" data-do="play" data-val="${safe(c.name)}" ${status||done()?titleAttr(caption)+' disabled':`aria-label="${safe(caption)}" aria-describedby="tip"`}>
       <span>${picture(c.name)}${status?icon({locked:'lock',picked:'check',banned:'ban'}[status],21):''}</span>
       <div>${safe(c.name)}</div></button>`;
   };
@@ -310,12 +327,86 @@ function point(n) {
 function parts(a) {
   return `<span title="Champion rating">${point(a.rating)}</span>
     <span title="${a.lane_vs?'vs '+safe(a.lane_vs):'Lane matchup'}">${point(a.lane)}</span>
-    <span title="${a.duo_with?'with '+safe(a.duo_with):'Bot and support duo'}">${point(a.duo)}</span>`;
+    <span title="${a.duo_with?'with '+safe(a.duo_with):'Bot and support duo'}">${point(a.duo)}</span>
+    <span title="Fit with teammates and into enemies in other lanes">${point(a.themes)}</span>`;
 }
+// Picks only: is the best pick really better than this one? Win% gaps are often smaller than their uncertainty.
+const tied = (r, group) => Object.values(r.pool).filter(x=>x.group===group).length;
+function certainty(name) {
+  const r = answer(), x = r?.pool?.[name];
+  if (x?.group==null) return '';
+  const best = Object.entries(r.pool).reduce((a,b)=>b[1].beaten<a[1].beaten?b:a)[0], others = tied(r,1)-1;
+  if (name===best) return others ? `Highest estimate, tied with ${others} other${others>1?'s':''}` : 'Clearly the best pick';
+  const percent = Math.round(100*x.beaten), chance = `${percent>99?'over 99':percent}% chance ${safe(best)} is better`;
+  return x.group===1 ? `Tied for best (${chance})` : cap(chance);
+}
+
+// Hover card for a champion in the pool or the analysis: the analysis in small, one line per role it could play.
+let tipFor;
+function showTip(button) {
+  tipFor = button;
+  const name = button.dataset.name || button.dataset.val, r = answer(), a = r?.pool?.[name];
+  const tip = $('#tip'), t = current();
+  const classes = champions.get(name).classes.join(', ');
+  let body;
+  if (!a) {
+    body = `<p>${failures.has(requestKey(step()))?'Evaluation failed':'Evaluating draft…'}</p>`;
+  } else if (!a.roles.length) {
+    body = '<p class="alert">No open role the model supports.</p>';
+  } else {
+    body = `<div class="tip-row tip-head"><span>${t.kind==='ban'?'Denied to '+cap(opposite(t.side)):'Role'}</span><span>Rating</span><span>Lane</span><span>Duo</span><span>Themes</span></div>
+      ${a.roles.map(o => {
+        const context = [o.lane_vs && 'vs '+safe(o.lane_vs), o.duo_with && 'with '+safe(o.duo_with)].filter(Boolean).join(' · ');
+        return `<div class="tip-row"><span><b>${icon(o.role,14)}${roles[o.role]}</b>
+          ${context?`<small>${context}</small>`:''}${label(o)}</span>${parts(o)}
+          ${reasons(o)?`<div class="why">${reasons(o)}</div>`:''}</div>`;
+      }).join('')}`;
+  }
+  tip.className = t.side;
+  tip.innerHTML = `<div class="between"><div><strong>${safe(name)}</strong><small>${safe(classes)}</small></div>
+    ${a?.win!=null?`<div class="tip-win"><b>${approx(a.win,r.quality==='rough')}%</b><small>${cap(t.side)} win% if ${t.kind==='ban'?'banned':'picked'}</small></div>`:''}
+    </div>${body}${a?.roles.length && certainty(name)?`<p class="sure">${certainty(name)}</p>`:''}`;
+  tip.hidden = false;
+  // Left of an analysis row if it fits. Otherwise below, or above when there is no room, and inside its own panel.
+  const at = button.getBoundingClientRect(), {offsetWidth:w, offsetHeight:h} = tip, gap = 8;
+  const box = button.closest('.panel').getBoundingClientRect();
+  if (button.dataset.name && at.left-w-gap >= gap) {
+    tip.style.left = at.left-w-gap+'px';
+    tip.style.top = Math.max(gap, Math.min(at.top, innerHeight-h-gap))+'px';
+    return;
+  }
+  tip.style.left = Math.max(box.left+gap, Math.min(at.left+at.width/2-w/2, box.right-w-gap))+'px';
+  tip.style.top = (at.bottom+gap+h<=innerHeight ? at.bottom+gap : Math.max(gap, at.top-gap-h))+'px';
+}
+function hideTip() {
+  tipFor = null;
+  $('#tip').hidden = true;
+}
+const tipTarget = e => e.target.closest?.('#grid .champ:enabled, #analysis [data-name]');
+for (const area of [$('#grid'), $('#analysis')]) {
+  area.addEventListener('mouseover', e=>{
+    const b = tipTarget(e);
+    if (b && b!==tipFor) showTip(b);
+  });
+  area.addEventListener('mouseout', e=>{
+    if (tipFor && !tipFor.contains(e.relatedTarget)) hideTip();
+  });
+  area.addEventListener('focusin', e=>{
+    const b = tipTarget(e);
+    if (b?.matches(':focus-visible')) showTip(b);
+  });
+  area.addEventListener('focusout', hideTip);
+  area.addEventListener('scroll', hideTip, true);
+}
+
+// The biggest reasons behind a pick's themes, leaving out those that round to nothing
+const reasons = a => (a.why||[]).filter(w=>Math.abs(w.points)>=.05)
+  .map(w=>`<span class="reason">${point(w.points)} ${w.how} ${safe(w.champion)}</span>`).join('');
 function warning(result) {
   const names = result.odd_picks || [];
   return names.length ? `<p class="warning">${icon('warn',15)} Odd role for ${names.map(safe).join(', ')}. Win% ignores how unusual this is.</p>` : '';
 }
+const named = a => a.champion ? `data-name="${safe(a.champion)}" aria-describedby="tip"` : '';
 function actualCard(result, rough) {
   const a = result.actual;
   if (!a) return '';
@@ -326,7 +417,7 @@ function actualCard(result, rough) {
     approx(a.cost,rough)+(rough && Math.round(a.cost)===1 ? ' point':' points');
   const rank = a.rank>result.considered ? '> '+result.considered :
     `${rough?'':'#'}${a.rank}<small> / ${result.considered}</small>`;
-  return `<button class="actual" data-do="detail" data-val="actual">
+  return `<button class="actual" data-do="detail" data-val="actual" ${named(a)}>
     <span class="actual-top"><span class="photo">${picture(a.champion)}</span>
     <span class="player">
       <small>Pro ${result.kind}</small>
@@ -339,28 +430,40 @@ function actualCard(result, rough) {
     ${a.odd_role?'<p>No open role the model supports. Win% and cost are unreliable.</p>':`
       <span class="actual-bottom">
         <span>${a.role ? icon(a.role,14)+roles[a.role] : 'Pass'}</span>
-        ${a.champion ? `<span>Rating ${point(a.rating)}</span><span>Lane ${point(a.lane)}</span><span>Duo ${point(a.duo)}</span>`:''}
+        ${a.champion ? `<span>Rating ${point(a.rating)}</span><span>Lane ${point(a.lane)}</span><span>Duo ${point(a.duo)}</span><span>Themes ${point(a.themes)}</span>`:''}
         <b>${approx(a.win,rough)}%</b>
-      </span>`}
+      </span>
+      ${certainty(a.champion)?`<span class="sure">${certainty(a.champion)}</span>`:''}`}
     </button>`;
 }
 function row(a, index, rough, summary=false) {
   const name = safe(a.champion || 'No ban');
   const oddRole = summary && odd(a.champion);
+  const flex = summary ? possibleRoles(a.champion,a).filter(r=>r!==a.role) : [];
   const roleIcon = a.role ? `<span class="role-icon" title="${roles[a.role]}">${icon(a.role,14)}</span>` : '';
-  return `<button class="data-row ${summary?'summary-row':''}" data-do="detail" data-val="${summary?name:index}">
+  return `<button class="data-row ${summary?'summary-row':''}" data-do="detail" data-val="${summary?name:index}" ${summary?'':named(a)}>
     <span class="candidate">
-      ${rough || summary ? '' : `<span class="rank">${index+1}</span>`}
+      ${rough || summary || answer().kind==='pick' ? '' : `<span class="rank">${index+1}</span>`}
       <span class="photo">${picture(a.champion)}${roleIcon}</span>
-      <span class="player"><strong>${name}</strong>${oddRole?'<small class="alert">Odd role</small>':''}${label(a)}</span>
+      <span class="player"><strong>${name}</strong>${flex.length?`<small class="flex">or ${flex.map(r=>roles[r]).join(', ')}</small>`:''}${oddRole?'<small class="alert">Odd role</small>':''}${label(a)}</span>
     </span>
     ${parts(a)}
     ${summary ? '' : `<b>${approx(a.win,rough)}%</b>`}
   </button>`;
 }
+function suggestionRows(r, rough) {
+  const list = r.suggestions.map((a,i)=>({a,i}));
+  if (r.kind==='ban') return list.map(({a,i})=>row(a,i,rough)).join('');
+  return Object.entries(Object.groupBy(list,({a})=>r.pool[a.champion].group)).map(([g,shown])=>{
+    const size = tied(r,+g);
+    const title = g==='1' ? (size>1?'Tied for best':'Best') : g==='2' ? 'Next group' : 'Group '+g;
+    return `<h4>${title}${size>shown.length?`<span>${shown.length} of ${size} shown</span>`:''}</h4>`+
+      shown.map(({a,i})=>row(a,i,rough)).join('');
+  }).join('');
+}
 function headings(first, last) {
   return `<div class="headings data-row ${!last?'summary-row':''}">
-    <span>${first}</span><span>Rating</span><span>Lane</span><span>Duo</span>${last?`<span>${last}</span>`:''}
+    <span>${first}</span><span>Rating</span><span>Lane</span><span>Duo</span><span>Themes</span>${last?`<span>${last}</span>`:''}
   </div>`;
 }
 function summary(result) {
@@ -373,7 +476,7 @@ function summary(result) {
     <div class="table">
       ${['blue','red'].map(s=>headings(`<b class="${s}">${cap(s)} lineup</b>`)+
         result.lineup.map(l=>l[s]?row({...l[s],role:l.role},null,false,true):'').join('')).join('')}
-      <p>Values are approximate win% points. Count each matchup and duo once.</p>
+      <p>Values are approximate win% points. Lanes, duos and themes show for both champions involved, so count each once.</p>
     </div>`;
 }
 function renderResults() {
@@ -402,11 +505,12 @@ function renderResults() {
         <span class="quality ${rough?'rough':''}">${cap(r.quality)}</span>
         <button data-do="lineup" class="quiet">Lineup ${icon('next',15)}</button>
       </div>
-      <p class="caption">${rough?'Unranked · Estimates only. ':''}${r.kind==='ban'?cap(opposite(r.side))+'’s denied value':'Value'} in win% points.</p>
+      <p class="caption">${rough?(r.kind==='ban'?'Unranked · ':'')+'Estimates only. ':''}${r.kind==='ban'?cap(opposite(r.side))+'’s denied value':'Value'} in win% points.</p>
       ${headings('Champion',cap(r.side)+' win%')}
-      <div class="table">${r.suggestions.map((a,i)=>row(a,i,rough)).join('')}</div>`;
+      <div class="table">${suggestionRows(r,rough)}</div>`;
   }
   $('#analysis').innerHTML = header+body;
+  if (tipFor) tipFor.isConnected ? showTip(tipFor) : hideTip();
   if (refocus) {
     const restored =
       Array.from(document.querySelectorAll('#analysis button,#board button'))
@@ -437,14 +541,16 @@ function detail(id) {
     ${a.champion ? `<div class="candidate"><span class="photo">${picture(a.champion)}</span>
       ${icon(a.role)}${roles[a.role]} · ${cap(side)}${!fromBoard&&r.kind==='ban'?' (denied)':''} ${label(a)}</div>` : ''}
     ${a.odd_role || odd(a.champion) ? '<p class="warning">Odd role. The model lacks evidence for this position.</p>':''}
-    ${!fromBoard && !a.odd_role ? `<p>${cap(r.side)} win% after this ${r.kind} <b>${approx(a.win,r.quality==='rough')}%</b></p>`:''}
+    ${!fromBoard && !a.odd_role ? `<p>${cap(r.side)} win% after this ${r.kind} <b>${approx(a.win,r.quality==='rough')}%</b></p>${certainty(a.champion)?`<p>${certainty(a.champion)}</p>`:''}`:''}
     ${a.champion ? `
       <p>Approximate win% points</p>
       <div class="stat">Rating ${point(a.rating)}</div>
       <div class="stat">Lane ${a.lane_vs?'vs '+safe(a.lane_vs):''} ${point(a.lane)}</div>
-      <div class="stat">Bot–support duo ${a.duo_with?'with '+safe(a.duo_with):''} ${point(a.duo)}</div>` : ''}
+      <div class="stat">Bot–support duo ${a.duo_with?'with '+safe(a.duo_with):''} ${point(a.duo)}</div>
+      <div class="stat">Themes ${point(a.themes)}</div>
+      ${reasons(a)?`<div class="why">${reasons(a)}</div>`:''}` : ''}
     ${a.label?.includes('low')?'<p>Low: maybe good, with little pro data.</p>':''}
-    ${a.label?.includes('rare')?'<p>Rare lately. Pros rarely picked this in the last 90 days.</p>':''}
+    ${a.label?.includes('rare')?'<p>Rare lately. Pros rarely picked or banned this in this role in the last 90 days.</p>':''}
     ${a.then ? `<p>Best continuation · ${safe(a.then)}</p>`:''}
     ${fromBoard ? '<button data-do="lineup" class="btn">View lineup</button>' :
       `<button class="btn primary" data-do="${id==='actual'?'advance':a.champion?'play':'pass'}" data-val="${safe(a.champion)}">
@@ -453,7 +559,7 @@ function detail(id) {
 function lineup() {
   const r = answer();
   show('Lineup',`${warning(r)}
-    <p>Approximate win% points. Count each matchup and duo once.</p>
+    <p>Approximate win% points, for each flex pick in its likeliest role. Lanes, duos and themes show for both champions involved, so count each once.</p>
     ${['blue','red'].map(s=>headings(`<b class="${s}">${cap(s)} side</b>`)+
       (r.lineup.filter(l=>l[s]).map(l=>row({...l[s],role:l.role},null,false,true)).join('') ||
       '<p>No picks yet</p>')).join('')}`);
@@ -523,12 +629,93 @@ const help = `
   <p>Blue win% assumes equally strong teams and optimal drafting from this position. The table shows win% for the side moving. Cost is the gap from its best evaluated option, in win% points.</p>
   <h3>Search quality</h3>
   <p>Rough means an early shortlist. The sample rank compares the pro move only with moves searched. Near-exact searches key options to the end. Exact solves the remaining picks.</p>
+  <h3>Roles</h3>
+  <p>The board lists every role a pick could still play. Roles marked SoloQ are played there, but not enough there or in pro games for the tool to allow them, so its numbers ignore them.</p>
+  <h3>Tied picks</h3>
+  <p>Two picks are tied when the better one is less than 2 in 3 likely to really be better, given how uncertain the ratings and matchups are. It doesn't cover how uncertain the themes are, or what the model leaves out. Bans aren't grouped.</p>
   <h3>Champion value</h3>
-  <p>Rating, lane matchup and bot–support duo are approximate win% points. For bans, they show value denied to the opponent. Dashes mean unavailable. Count a matchup or duo once.</p>
-  <p><em>low: maybe</em> means little pro data, possibly good. <em>rare lately</em> means rarely picked by pros in the last 90 days.</p>
+  <p>Rating, lane matchup, bot–support duo and themes are approximate win% points. Themes are how well a champion fits its other teammates and fares into enemies in other lanes, learned from SoloQ. For bans, the values show what the opponent is denied. Dashes mean unavailable.</p>
+  <p><em>low: maybe</em> means little pro data, possibly good. <em>rare lately</em> means pros rarely picked or banned it in that role in the last 90 days.</p>
   <h3>Controls</h3>
-  <p>← and → move through the draft. Press / to search. Choose a portrait to play a different move. Select an analysis row for details.</p>`;
+  <p>← and → move through the draft. Press / to search. Hover a portrait for its estimated effect in each role it could play. Choose it to play a different move. Select an analysis row for details.</p>`;
 
+// Blind review: two champions, one the pro's and one the tool's. The server says which only after the answer is saved.
+let review;
+const replies = {};  // unsaved answers, by position
+const pending = () => replies[draft.review.id] ||= {choice:null, reason:null, note:''};
+async function openReview(id) {
+  const seq = ++loadingGame;
+  try {
+    const list = await api('review');
+    id ??= draft?.review?.id ?? (list.positions.find(p=>!p.answered) || list.positions[0]).id;
+    const p = await api('review/'+id);
+    if (seq!==loadingGame) return;
+    review = list;
+    $('#boot').hidden = true;
+    $('main').hidden = false;
+    setDraft({first:p.first, moves:p.moves, fearless:p.fearless, review:p}, p.moves.length);
+  } catch (e) {
+    if (seq===loadingGame) show('Blind review',`<p>${safe(e.message)}</p>`);
+  }
+}
+const reviewIndex = () => review.positions.findIndex(p=>p.id===draft.review.id);
+function renderReviewTransport() {
+  const t = current(), at = reviewIndex(), all = review.positions;
+  const jump = (n, content, cls='') => `<button class="btn ${cls}" data-do="review" data-val="${all[n]?.id}" ${disabled(!all[n])}>${content}</button>`;
+  $('#transport').innerHTML = `
+    <div class="turn"><h1 class="${t.side}">${icon('swords',22)}${cap(t.side)} pick</h1><span>Position ${at+1} of ${all.length}</span></div>
+    <div class="track positions">${all.map((p,n)=>`
+      <button data-do="review" data-val="${p.id}" class="${p.answered?'past':''} ${n===at?'now':''}"
+        ${titleAttr(`Position ${n+1}${p.answered?', answered':''}`)}><i></i></button>`).join('')}</div>
+    <div class="controls">${jump(at-1,icon('back')+'Back')}${jump(at+1,'Next'+icon('next'))}</div>`;
+}
+const complete = r => r.choice && (r.choice==='either' || r.reason && (r.reason!=='other' || r.note.trim()));
+function renderReview() {
+  renderBoard();
+  const p = draft.review, side = current().side, {answer:saved, key} = p, r = saved || pending();
+  const option = o => {
+    const tags = key ? [o.champion===key.real && 'Pro’s pick', o.champion===key.tool && 'Tool’s pick'].filter(Boolean) : [];
+    return `<button class="option" data-do="choose" data-val="${safe(o.champion)}" aria-pressed="${r.choice===o.champion}" ${disabled(saved)}>
+      <span class="photo">${picture(o.champion)}</span>
+      <span class="player"><strong>${safe(o.champion)}</strong><small>${icon(o.role,14)}${roles[o.role]}${o.possible_roles.filter(x=>x!==o.role).map(x=>` or ${roles[x]}`).join('')}${soloqTags(o.soloq_roles)}</small>
+      ${tags.map(t=>`<em>${t}</em>`).join('')}</span></button>`;
+  };
+  const verdict = !key ? '' : r.choice==='either' ? 'You called it too close.' : `You agreed with the ${r.choice===key.tool?'tool':'pro'}.`;
+  const next = review.positions.find((q,n)=>!q.answered && n>reviewIndex()) || review.positions.find(q=>!q.answered);
+  $('#review').innerHTML = `
+    <div class="ask"><h2>Which pick is better for ${cap(side)} here?</h2>
+      <p>One is what the pro picked, the other is what the tool wanted. Judge the draft, not the players.</p></div>
+    <div class="options">${p.options.map(option).join('')}
+      <button class="option either" data-do="choose" data-val="either" aria-pressed="${r.choice==='either'}" ${disabled(saved)}>Too close to call</button></div>
+    ${saved ? `<div class="verdict"><h3>${verdict}</h3>
+      ${r.reason?`<p>Your reason: ${safe(review.reasons[r.reason])}</p>`:''}${r.note?`<p>“${safe(r.note)}”</p>`:''}
+      <p>The tool rates ${safe(key.tool)} ${key.cost.toFixed(1)} win% points above ${safe(key.real)}, and thinks it’s ${Math.min(99,Math.round(100*key.tool_beats_real))}% likely to be the better pick.</p>
+      <p>${league(key)} · ${dateText(key.date)} · ${safe(key.blue)} vs ${safe(key.red)} · Game ${key.game}</p>
+      <div class="controls">${next?`<button class="btn primary" data-do="review" data-val="${next.id}">Next position${icon('next')}</button>`:'<b>All positions answered</b>'}
+        <button class="btn" data-do="inspect" data-val="${key.row}">See the tool’s analysis</button></div></div>` : `
+    <div class="reasons" ${r.choice && r.choice!=='either'?'':'hidden'}><h3>Why?</h3><div role="group" aria-label="Reason">${Object.entries(review.reasons).map(([code,text])=>
+      `<button class="btn" data-do="reason" data-val="${code}" aria-pressed="${r.reason===code}">${safe(cap(text))}</button>`).join('')}</div></div>
+    <textarea id="note" rows="2" aria-label="Note" placeholder="${r.reason==='other' && r.choice!=='either'?'What’s the reason?':'Note (optional)'}">${safe(r.note)}</textarea>
+    <div class="controls"><button class="btn primary" data-do="answer" ${disabled(!complete(r))}>Save and reveal</button><p>Answers are final.</p></div>`}
+    ${p.fearless.length?`<div class="locked"><h3>${icon('lock',15)}Locked out by Fearless <span>${p.fearless.length}</span></h3>
+      <div>${p.fearless.map(n=>`<span class="photo" title="${safe(n)}">${picture(n)}</span>`).join('')}</div></div>`:''}`;
+  if (!saved) $('#note').oninput = e => {
+    r.note = e.target.value;
+    $('[data-do="answer"]').disabled = !complete(r);
+  };
+}
+async function saveReview() {
+  const {id} = draft.review, r = pending();
+  $('[data-do="answer"]').disabled = true;
+  try {
+    await api('review/'+id, JSON.stringify({...r, reason:r.choice==='either'?null:r.reason}));
+    delete replies[id];
+    if (draft.review?.id===id) await openReview(id);
+  } catch (e) {
+    show('Could not save',`<p>${safe(e.message)}</p>`);
+    if (draft.review) renderReview();
+  }
+}
 
 let loadingGame = 0;
 async function loadGame(row, i=0) {
@@ -555,7 +742,9 @@ function undo() {
   go(draft.moves.length);
 }
 const actions = {
-  pro:()=>pro?setDraft(pro):findGame(), own:()=>{
+  pro:()=>{loadingGame++;pro?setDraft(pro):findGame();}, review:id=>openReview(id && +id),
+  choose:c=>{pending().choice=c;renderReview();}, reason:c=>{pending().reason=c;renderReview();}, answer:saveReview,
+  inspect:row=>loadGame(+row,draft.moves.length), own:()=>{
     loadingGame++;
     $('#boot').hidden=true;
     $('main').hidden=false;
@@ -599,6 +788,12 @@ document.addEventListener('click', e=>{
 });
 document.addEventListener('keydown', e=>{
   if (modal.open || !draft || e.altKey || e.ctrlKey || e.metaKey) return;
+  if (e.target.matches('textarea')) return;
+  if (draft.review) {
+    const to = review.positions[reviewIndex()+({ArrowRight:1,ArrowLeft:-1}[e.key] || NaN)];
+    if (to) openReview(to.id);
+    return;
+  }
   if (e.target.matches('input,select')) {
     if (e.key==='Escape' && !e.target.value) e.target.blur();
     if (e.key==='Enter' && e.target===$('#filter')) $('#grid button:enabled')?.focus();

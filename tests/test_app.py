@@ -8,7 +8,7 @@ import pytest
 from draft_analysis.app import server
 from draft_analysis.engine.endgame import final_roles, win_prob
 from draft_analysis.engine.scorer import PENALTY
-from draft_analysis.engine.search import ORDER, move_values
+from draft_analysis.engine.search import ORDER, move_values, pick_confidence
 from draft_analysis.paths import PROCESSED_DIR
 from draft_analysis.ratings.baseline import TEST_END
 from test_endgame import make_scorer
@@ -21,6 +21,7 @@ def scorer(monkeypatch):
     sc = make_scorer(np.random.default_rng(0), 40)
     sc.recent = np.ones_like(sc.coverage)
     monkeypatch.setattr(server, "scorer_for", lambda row: sc)
+    sc.soloq = np.zeros_like(sc.coverage)
     return sc
 
 
@@ -41,15 +42,106 @@ def test_evaluate_matches_the_search(scorer, step):
     assert out["actual"]["cost"] == pytest.approx(p.max() - out["actual"]["win"])
 
 
+@pytest.mark.parametrize("step", [0, 8, 12, 17])
+def test_hover_card_agrees_with_the_analysis(scorer, step):
+    moves = [None, *scorer.names[:step]][:step]
+    out = json.loads(json.dumps(server.evaluate("blue", moves, actual="C39", has_actual=True), allow_nan=False))
+    assert set(out["pool"]) == set(scorer.names) - set(moves)
+    for s in [*out["suggestions"], out["actual"]]:
+        card = out["pool"].get(s["champion"])
+        if card and card["roles"]:
+            assert card["win"] == pytest.approx(s["win"])
+            assert card["roles"][0] == {k: s[k] for k in card["roles"][0]}  # the likeliest role comes first
+
+
+def test_a_flex_champion_gets_a_card_line_per_open_role(scorer):
+    top, jng = 0, 1
+    scorer.eligible[:2] = [[True, True, False, False, False], [True, False, False, False, False]]
+    scorer.search_value = np.where(scorer.eligible, scorer.value, scorer.value - PENALTY)
+    roles = lambda moves: {o["role"] for o in server.evaluate("blue", moves)["pool"][scorer.names[top]]["roles"]}
+    bans = [None] * 6
+    assert roles(bans) == {"top", "jng"}
+    # C01 only plays top, and the first-pick team is on the clock again at pick 4
+    others = [scorer.names[i] for i in (10, 11)]
+    assert roles([*bans, scorer.names[jng], *others]) == {"jng"}
+
+
+def test_a_flex_pick_stays_flex_until_a_teammate_takes_a_role(scorer):
+    scorer.eligible[:3] = [[True, True, False, False, False], [True, False, False, False, False], [True, False, False, False, False]]
+    scorer.search_value = np.where(scorer.eligible, scorer.value, scorer.value - PENALTY)
+    flex, top, enemy_top = scorer.names[:3]
+    picks = lambda *names: set(server.evaluate("blue", [None] * 6 + list(names))["possible_roles"][flex])
+    assert picks(flex) == picks(flex, enemy_top, scorer.names[9]) == {"top", "jng"}
+    assert picks(flex, enemy_top, scorer.names[9], top) == {"jng"}
+
+
+def test_soloq_only_roles_are_shown_apart(scorer):
+    """Annie support: common in SoloQ, not allowed by the model, and gone once a teammate takes support."""
+    mid, sup = [False, False, True, False, False], [False, False, False, False, True]
+    scorer.eligible[:2] = [mid, sup]
+    scorer.search_value = np.where(scorer.eligible, scorer.value, scorer.value - PENALTY)
+    scorer.soloq[0, 4] = 0.12
+    flex, support = scorer.names[:2]
+    alone = server.possible_roles(scorer, [0])
+    assert alone == {"possible_roles": {flex: ["mid"]}, "soloq_roles": {flex: ["sup"]}}
+    assert server.possible_roles(scorer, [0, 1])["soloq_roles"] == {flex: [], support: []}
+
+
+def test_ties_are_the_command_lines(scorer):
+    moves = [None, *scorer.names[:17]][:17]
+    pool = server.evaluate("blue", moves)["pool"]
+    st = server.position(scorer, "blue", moves, [])
+    root, z = move_values(scorer, st)
+    beaten, group = pick_confidence(scorer, st, root, z)
+    assert [pool[scorer.names[c]]["group"] for c in root] == group.tolist()
+    assert [pool[scorer.names[c]]["beaten"] for c in root] == pytest.approx(beaten)
+    assert "group" not in server.evaluate("blue", moves[:13])["pool"]["C39"]  # bans have none
+
+
+@pytest.fixture
+def review(scorer, tmp_path, monkeypatch):
+    """One made-up position; the server may only say whose pick is whose after the answer."""
+    names = scorer.names
+    options = [{"champion": names[i], "role": "top"} for i in (20, 21)]
+    (tmp_path / "positions.json").write_text(json.dumps({"reasons": {"comp": "", "other": ""}, "positions": [
+        {"id": 7, "patch": "16.1", "first": "blue", "side": "red", "fearless": [], "moves": names[:7], "options": options}]}))
+    (tmp_path / "key.json").write_text(json.dumps({"7": {"game": 5, "tool": names[21], "real": names[20], "cost": 6.0, "tool_beats_real": 0.9}}))
+    monkeypatch.setattr(server, "REVIEW", tmp_path)
+    scorer.eligible[20:22] = [[True, True, False, False, False], [True, False, False, False, False]]
+    monkeypatch.setattr(server, "game_row", lambda row: {"row": row, "blue": "Team A"})
+    return names
+
+
+def test_review_keeps_its_key_until_the_answer(review):
+    before = server.review_position(7)
+    assert before["key"] is None and before["answer"] is None
+    assert not any(word in json.dumps([before, server.review()]) for word in ("tool", "real", "cost", "Team A", '"game"'))
+    assert server.unreviewed() == [5]
+    after = server.save_review(7, {"choice": review[20], "reason": "comp", "note": " x "})
+    assert after["key"]["tool"] == review[21] and after["key"]["blue"] == "Team A"
+    assert json.loads((server.REVIEW / "answers.json").read_text()) == {"7": {"choice": review[20], "reason": "comp", "note": "x"}}
+    assert server.unreviewed() == []
+    with pytest.raises(server.BadRequest):  # changing it after seeing the key would defeat the point
+        server.save_review(7, {"choice": review[21], "reason": "comp"})
+
+
+@pytest.mark.parametrize("answer", [{"choice": "C30", "reason": "comp"}, {"choice": "C20"}, {"choice": "C20", "reason": "other"}, {}])
+def test_unfinished_review_answers_are_refused(review, answer):
+    with pytest.raises(server.BadRequest):
+        server.save_review(7, answer)
+    assert not (server.REVIEW / "answers.json").exists()
+
+
 def test_completed_draft(scorer):
     out = server.evaluate("blue", scorer.names[:20])
     z = final_roles(scorer, server.position(scorer, "blue", scorer.names[:20], []).draft())[1] + unpenalize(scorer, out)
     assert out["odd_picks"]  # so this also covers the penalty
     assert out["complete"] and out["blue_win"] == pytest.approx(100 * win_prob(z, "blue"))
-    # side + ratings + lanes (once) + duos add up to the draft's logit
+    # side + ratings + lanes (once) + duos + themes add up to the draft's logit. Halving the difference counts each pair of
+    # themes once: teammates show it twice on one side, enemies once on each side with opposite signs.
     total = out["side_points"]
     for r in out["lineup"]:
-        total += r["blue"]["rating"] - r["red"]["rating"] + r["blue"]["lane"]
+        total += r["blue"]["rating"] - r["red"]["rating"] + r["blue"]["lane"] + (r["blue"]["themes"] - r["red"]["themes"]) / 2
         total += (r["blue"]["duo"] - r["red"]["duo"]) if r["role"] == "bot" else 0
     assert total / server.POINTS == pytest.approx(z, abs=1e-5)
 
@@ -85,5 +177,5 @@ def test_a_flex_pick_moves_its_team_around():
         pytest.skip("games.parquet has different rows now")
     out = server.evaluate(game["first"], game["moves"][:18], game["fearless"], 100297, "Maokai", True)
     assert out["actual"]["role"] == "jng" and out["actual"]["lane_vs"] == "Pantheon"
-    zed = next(x for x in out["suggestions"] if x["champion"] == "Zed")
+    zed = out["pool"]["Zed"]["roles"][0]
     assert zed["role"] == "mid" and zed["lane_vs"] == "Syndra"  # Syndra doesn't dodge him by going bot
