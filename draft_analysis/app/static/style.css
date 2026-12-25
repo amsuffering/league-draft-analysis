@@ -364,7 +364,7 @@ textarea::placeholder {color:#92a0b5}
 .faces .photo {width:clamp(20px,1.65vw,30px)}
 .faces .photo img {border-radius:4px}
 #analysis .unordered h4 {color:var(--quiet)}
-.standout {color:var(--mint);font-size:var(--small);font-weight:600}
+.callout {color:var(--mint);font-size:var(--small);font-weight:600}
 .leads {display:grid;gap:3px;font-size:var(--small);font-weight:500;color:var(--text);text-align:left}
 .lead span {color:var(--quiet);margin-right:3px}
 .actual .leads {border-top:1px solid #354051;margin-top:12px;padding-top:10px}

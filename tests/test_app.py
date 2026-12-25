@@ -9,7 +9,7 @@ from draft_analysis.app import server
 from draft_analysis.data.ingest import ROLES
 from draft_analysis.engine.endgame import final_roles, win_prob
 from draft_analysis.engine.scorer import PENALTY
-from draft_analysis.engine.search import ORDER, move_values, pick_confidence
+from draft_analysis.engine.search import ORDER, clear_best, move_values, pick_confidence
 from draft_analysis.paths import PROCESSED_DIR
 from draft_analysis.ratings.baseline import TEST_END
 from test_endgame import make_scorer
@@ -103,12 +103,22 @@ def test_early_picks_are_options_without_an_order(scorer):
         assert "options" not in server.evaluate("blue", later)
 
 
-def test_a_clearly_unbalanced_champion_is_called_out(scorer):
+def test_only_a_clearly_better_early_pick_is_called_out(scorer):
+    """It's the tool's own best pick, judged by the tool's own certainty (search.clear_best)."""
     moves = [None] * 6
-    c = next(n for n, x in server.evaluate("blue", moves)["pool"].items() if n not in server.evaluate("blue", moves)["options"] and x["roles"])
-    scorer.standout[scorer.ids([c])] = True
-    out = server.evaluate("blue", moves)
-    assert c in out["options"] and [n for n, x in out["pool"].items() if x["standout"]] == [c]
+    st = server.position(scorer, "blue", moves, [])
+    c, r = 30, int(scorer.search_value[30].argmax())
+    called = []
+    for lead in (0, 5):  # a champion like the others, then one far above them
+        scorer.value[c, r] += lead
+        scorer.search_value[c, r] += lead
+        out = server.evaluate("blue", moves)
+        root, z = move_values(scorer, st)
+        sure = clear_best(pick_confidence(scorer, st, root, z)[0])
+        assert out["clear"] == (out["suggestions"][0]["champion"] if sure else None)
+        assert len(out["options"]) == server.OPTIONS  # the alternatives stay
+        called.append(out["clear"])
+    assert called == [None, scorer.names[c]] and called[1] in out["options"]
 
 
 def test_outlook_only_names_champions_that_can_still_come(scorer):

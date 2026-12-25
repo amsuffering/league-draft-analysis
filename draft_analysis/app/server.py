@@ -47,8 +47,8 @@ from draft_analysis.data.ingest import ROLES
 from draft_analysis.engine.endgame import final_roles, win_prob
 from draft_analysis.engine.endgame import recommend as endgame_recommend
 from draft_analysis.engine.scorer import PENALTY, Scorer, data_label
-from draft_analysis.engine.search import (DEPTH, ENDGAME_START, ORDER, PASS, PERMS_K, PHASE2_BANS, WIDTH, State, full_draft, game_state,
-                                          move_values, pick_confidence, roles_so_far, shallow)
+from draft_analysis.engine.search import (DEPTH, ENDGAME_START, ORDER, PASS, PERMS_K, PHASE2_BANS, WIDTH, State, clear_best, full_draft,
+                                          game_state, move_values, pick_confidence, roles_so_far, shallow)
 from draft_analysis.engine.strength_table import fit_path, load_table, patch_order
 from draft_analysis.model.champions import fearless_locks
 from draft_analysis.paths import DATA_DIR, PROCESSED_DIR
@@ -325,7 +325,6 @@ def evaluate(first, moves, fearless=(), row=None, actual=None, has_actual=False)
         if early:
             for o in options:
                 o["outlook"] = outlook(sc, roles, side, c, ROLES.index(o["role"]), available)
-            pool[sc.names[c]]["standout"] = bool(sc.standout[c] and options)
     lines = {}
     if st.step >= ENDGAME_START:  # the solver also knows the best continuation
         lines = {r["pick"]: r for r in endgame_recommend(sc, st.draft(), TOP)[1].to_dict("records")}
@@ -341,10 +340,11 @@ def evaluate(first, moves, fearless=(), row=None, actual=None, has_actual=False)
     out |= {"complete": False, "side": side, "kind": kind, "blue_win": float(p.max() if side == "blue" else 100 - p.max()),
             "quality": "exact" if st.step >= ENDGAME_START else "near-exact" if st.step >= PHASE2_BANS else "rough",
             "suggestions": suggestions, "considered": len(root), "pool": pool, "actual": None}
-    if early:  # good ones in no order, and any champion that's clearly unbalanced
+    if early:  # the tool's best ones in no order, except when it's sure that one beats every other
         good = [n for n in (s["champion"] for s in suggestions) if pool[n]["roles"]][:OPTIONS]
-        out["options"] = sorted({*good, *(n for n, x in pool.items() if x["standout"])},
-                                key=lambda n: (ROLES.index(pool[n]["roles"][0]["role"]), n))
+        out["options"] = sorted(good, key=lambda n: (ROLES.index(pool[n]["roles"][0]["role"]), n))
+        best = suggestions[0]["champion"]
+        out["clear"] = best if best in good and clear_best(pick_confidence(sc, st, root, z)[0]) else None
     if has_actual:
         c = position(sc, first, [*moves, actual], fearless) and (PASS if actual is None else sc.ids([actual])[0])
         pa = wins[c]

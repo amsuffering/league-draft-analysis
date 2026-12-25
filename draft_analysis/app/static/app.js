@@ -350,7 +350,7 @@ const outlook = (name, role) => {
 };
 const leads = o => o ? Object.entries(directions).filter(([k])=>o[k].length)
   .map(([k,text])=>`<div class="lead"><span>${text}</span> ${o[k].map(safe).join(', ')}</div>`).join('') : '';
-const standout = name => answer()?.pool?.[name]?.standout ? '<em class="standout" title="The tool rates it at least 2 win% points, and it was picked or banned in at least 60% of pro drafts in the 90 days before.">Clearly strong</em>' : '';
+const callout = name => answer()?.clear===name ? '<em class="callout" title="By the tool’s numbers, there’s at least a 75% chance that it’s better here than any other single pick.">Clearly better here</em>' : '';
 
 // Hover card for a champion in the pool or the analysis: the analysis in small, one line per role it could play.
 let tipFor;
@@ -375,7 +375,7 @@ function showTip(button) {
   }
   tip.className = t.side;
   tip.innerHTML = `<div class="between"><div><strong>${safe(name)}</strong><small>${safe(classes)}</small></div>
-    ${r?.options?standout(name):a?.win!=null?`<div class="tip-win"><b>${approx(a.win,r.quality==='rough')}%</b><small>${cap(t.side)} win% if ${t.kind==='ban'?'banned':'picked'}</small></div>`:''}
+    ${r?.options?callout(name):a?.win!=null?`<div class="tip-win"><b>${approx(a.win,r.quality==='rough')}%</b><small>${cap(t.side)} win% if ${t.kind==='ban'?'banned':'picked'}</small></div>`:''}
     </div>${body}${a?.roles.length && certainty(name)?`<p class="sure">${certainty(name)}</p>`:''}`;
   tip.hidden = false;
   // Left of an analysis row if it fits. Otherwise below, or above when there is no room, and inside its own panel.
@@ -425,7 +425,7 @@ function actualCard(result, rough) {
     <button class="btn" data-do="reveal">Reveal move</button></div>`;
   if (result.options) return `<button class="actual" data-do="detail" data-val="actual" ${named(a)}>
     <span class="actual-top"><span class="photo">${picture(a.champion)}</span>
-    <span class="player"><small>Pro pick</small><strong>${safe(a.champion)}</strong>${standout(a.champion)}${label(a)}</span>
+    <span class="player"><small>Pro pick</small><strong>${safe(a.champion)}</strong>${callout(a.champion)}${label(a)}</span>
     <span class="metric"><small>Role</small><b>${roles[a.role]}</b></span></span>
     ${a.odd_role?'<p>No open role the model supports.</p>':led(result)?`<span class="leads">${leads(outlook(a.champion,a.role))}</span>`:''}
     </button>`;
@@ -487,7 +487,7 @@ function optionRows(r) {
     const o = r.pool[n].roles[0];
     return `<button class="data-row option-row${led(r)?'':' alone'}" data-do="detail" data-val="option:${safe(n)}" ${named({champion:n})}>
       <span class="candidate"><span class="photo">${picture(n)}</span>
-        <span class="player"><strong>${safe(n)}</strong>${standout(n)}${visible()&&r.actual?.champion===n?'<small class="flex">Pro’s pick</small>':''}${label(o)}</span></span>
+        <span class="player"><strong>${safe(n)}</strong>${callout(n)}${visible()&&r.actual?.champion===n?'<small class="flex">Pro’s pick</small>':''}${label(o)}</span></span>
       ${led(r)?Object.keys(directions).map(k=>faces(o.outlook[k])).join(''):''}</button>`;
   }).join('')).join('');
 }
@@ -529,11 +529,10 @@ function renderResults() {
   } else if (r.complete) {
     body = summary(r);
   } else if (r.options) {
-    const strong = r.options.filter(n=>r.pool[n].standout);
     body = `${actualCard(r,rough)}
       ${warning(r)}
       <div class="recommend"><h3>Good options</h3><button data-do="lineup" class="quiet">Lineup ${icon('next',15)}</button></div>
-      <p class="caption">${strong.length?`<b class="standout">${strong.map(safe).join(' and ')} ${strong.length>1?'are':'is'} clearly strong in this meta.</b> `:''}In no order. Early picks are mostly a choice of style and depend on the meta.${led(r)?'':' There’s no matchup data for this game’s period.'}</p>
+      <p class="caption">${r.clear?`<b class="callout">${safe(r.clear)} is clearly better here by the tool’s numbers.</b> The others are in no order.`:'In no order.'} Early picks are mostly a choice of style and depend on the meta.${led(r)?'':' There’s no matchup data for this game’s period.'}</p>
       ${led(r)?`<div class="headings data-row option-row"><span>Champion</span>${Object.values(directions).map(text=>`<span>${text}</span>`).join('')}</div>`:''}
       <div class="table unordered">${optionRows(r)}</div>`;
   } else {
@@ -580,7 +579,7 @@ function detail(id) {
     ${a.champion ? `<div class="candidate"><span class="photo">${picture(a.champion)}</span>
       ${icon(a.role)}${roles[a.role]} · ${cap(side)}${!fromBoard&&r.kind==='ban'?' (denied)':''} ${label(a)}</div>` : ''}
     ${a.odd_role || odd(a.champion) ? '<p class="warning">Odd role. The model lacks evidence for this position.</p>':''}
-    ${!fromBoard && r.options ? `${standout(a.champion)}<div class="leads">${leads(outlook(a.champion,a.role))}</div>` : !fromBoard && !a.odd_role ? `<p>${cap(r.side)} win% after this ${r.kind} <b>${approx(a.win,r.quality==='rough')}%</b></p>${certainty(a.champion)?`<p>${certainty(a.champion)}</p>`:''}`:''}
+    ${!fromBoard && r.options ? `${callout(a.champion)}<div class="leads">${leads(outlook(a.champion,a.role))}</div>` : !fromBoard && !a.odd_role ? `<p>${cap(r.side)} win% after this ${r.kind} <b>${approx(a.win,r.quality==='rough')}%</b></p>${certainty(a.champion)?`<p>${certainty(a.champion)}</p>`:''}`:''}
     ${a.champion ? `
       <p>Approximate win% points</p>
       <div class="stat">Rating ${point(a.rating)}</div>
@@ -667,7 +666,7 @@ const help = `
   <h3>Win% and cost</h3>
   <p>Blue win% assumes equally strong teams and optimal drafting from this position. The table shows win% for the side moving. Cost is the gap from its best evaluated option, in win% points.</p>
   <h3>Early picks</h3>
-  <p>Picks in steps 7–12 are mostly a choice of style, so the page shows good options by role, in no order, and where each one leads: champions still open that it goes well with, and that it's good or bad into. A champion is only called out as clearly strong when the tool rates it highly and most pro drafts pick or ban it.</p>
+  <p>Picks in steps 7–12 are mostly a choice of style, so the page shows good options by role, in no order, and where each one leads: champions still open that it goes well with, and that it's good or bad into. A pick is only called out as clearly better when the tool is at least 75% sure that it beats every other option, which is rare.</p>
   <h3>Search quality</h3>
   <p>Rough means an early shortlist of bans. The sample rank compares the pro move only with moves searched. Near-exact searches key options to the end. Exact solves the remaining picks.</p>
   <h3>Roles</h3>
