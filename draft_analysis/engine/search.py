@@ -48,7 +48,8 @@ PHASE2_BANS, ENDGAME_START = 12, 16  # positions in ORDER
 PASS = -1  # a ban that removes nothing that matters (or a missed ban)
 DEPTH, WIDTH, ROOT = 2, 12, 20  # phase-1 search: moves looked ahead, replies tried, moves tried (see calibrate)
 # The last two bans look one move further, so they see the enemy answer the first pick. Without it the value dropped by ~1.3 points at
-# these bans once matchups and themes counted in full, and 26% of drafts had a step over 2 points (7% with it). Judged one move
+# these bans once matchups and themes counted in full, and 26% of drafts had a step over 2 points (7% with it, 22% since the ratings
+# changed on 2026-12-25, spread over all steps). Judged one move
 # deeper still, choices gain +0.23 ± 0.12 points at ban 5 and -0.09 ± 0.12 at ban 6 (80 real 2026 drafts). At most ~0.7 s.
 LAST_BANS = (4, 5)
 PAR = 4  # position_value: an open role is worth the mean of this many best champions left

@@ -52,7 +52,8 @@ MIN_SHARE = 0.05
 SOLOQ_SHARE = 0.30
 # SCALE: (below 0, above 0) multipliers on table strength (next_patch.py --period tune). A stopgap: the difference is
 # borderline on 2024-25 (-0.39 [-0.82, +0.05]), but 2026 shows the same shortfall, and top_causes.py found no cause to
-# fix instead. An asymmetric prior is untried. Look again when the prior or the model changes.
+# fix instead. An asymmetric prior is untried. The ratings of 2026-12-25 need the same (x1.10, x0.56 on April 2024 to
+# June 2025, x1.13, x0.57 before). Look again when the prior or the model changes.
 SCALE = (1.13, 0.75)
 # Labels only, no effect on values or ranking; both numbers are judgment. Look again if they show up on real meta picks.
 LOW_DATA = 100.0  # below this coverage a win rate is uncertain by 5+ points: "little data" (27% of top endgame picks)

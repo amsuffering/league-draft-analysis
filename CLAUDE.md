@@ -19,7 +19,7 @@ Put new knowledge in the first of these that fits: a test, a comment at the cons
 
 ## Status
 
-- **Bar to beat: 2026 walk-forward log loss 0.5893** (`tests/test_results.py`): `draft_model test --sigma 0.12 --revert 40 --pairs 1` gives 0.5903, and the first version of the themes (`model/soloq_themes.py`, `soft=True`) is added on top. The tool uses a newer version, which only the reserved games can test: don't score it on 2026.
+- **Bar to beat: 2026 walk-forward log loss 0.5893** (`tests/test_results.py`): `draft_model test --sigma 0.12 --revert 40 --pairs 1` gives 0.5903, and the first version of the themes (`model/soloq_themes.py`, `soft=True`) is added on top. The tool uses a newer version of the themes, which only the reserved games can test, and learns team strength from how games were won and player experience too (`ratings/margins.py`, `ratings/experience.py`): don't score it on 2026. With real teams, `model/forecast.py` predicts games better still (0.0067 on July to December 2025, not scored on 2026).
 - The draft tool works for every phase: endgame exact (`endgame recommend`), phase-2 bans near-exact, first bans and picks rough (`search recommend`).
 - No next modeling step is agreed. Ideas for later: patch-to-patch strength tracking, patch-note priors, series-level fearless planning.
 

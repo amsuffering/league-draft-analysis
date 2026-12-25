@@ -69,6 +69,8 @@ Individual champion ratings favor BLG enough to erase blue's side advantage. The
 
 If strong teams favor one mid champion, that champion can win often even when the pick adds little. This is **confounding**. Team strength influences both the pick and the outcome. The project estimates player and champion ratings together so the model can attribute a win to either source of advantage.
 
+*Since December 25, 2026, the draft tool's fit judges teams by more than the result: how each game was won (gold, towers, kills and so on, [margins](draft_analysis/ratings/margins.py)) and how experienced the players are ([experience](draft_analysis/ratings/experience.py)). A champion picked by teams that are better than their results now gets less of the credit. The worked example and the 2026 results below predate this.*
+
 ### The win equation during training
 
 For one game, let $s_{\mathrm{blue}}$ be the fitted blue-side advantage, $\Delta_{\mathrm{team}}$ the difference in team skill and $D_{\mathrm{draft}}$ the draft advantage. All three are in logits from blue's perspective.
@@ -187,7 +189,7 @@ The pro fit learns one weight $w_{\mathrm{pairs}}$ for the sum of the SoloQ coun
 
 ### Themes: the rest of the draft
 
-*Added on December 24, 2026. The worked example in this document predates themes, so today's tool gives somewhat different numbers for it.*
+*Added on December 24, 2026. The worked example in this document predates themes and the newer team ratings, so today's tool gives somewhat different numbers for it.*
 
 Lanes and bot-sup duos cover 5 of the 25 enemy pairs and 1 of the 10 pairs of teammates on each side. A **theme** covers the others: who a champion does well with and against, whatever their roles. Sylas into Malphite, for example.
 
@@ -195,7 +197,7 @@ Most pairs have too few games to judge on their own. Champions that beat, lose t
 
 Themes also help with rare lane matchups. When a matchup has few SoloQ games, the tool used to assume that it is close to even. Now it leans towards what the two champions' themes suggest. The more games the matchup has, the less this matters.
 
-The pro games then set one weight for the whole term, in the same fit as the champion ratings. That way a champion that pros mostly pick into good spots doesn't get those spots counted in its rating too. Across 2026 the weight runs from 0.98 to 1.08, so pro results support the full SoloQ size. The search adds the themes with every teammate and enemy to a champion's value.
+The pro games then set one weight for the whole term, in the same fit as the champion ratings. That way a champion that pros mostly pick into good spots doesn't get those spots counted in its rating too. Across 2026 the weight runs from 1.03 to 1.13, so pro results support the full SoloQ size. The search adds the themes with every teammate and enemy to a champion's value.
 
 ## How the assistant chooses a move
 
