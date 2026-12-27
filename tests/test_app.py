@@ -9,7 +9,7 @@ from draft_analysis.app import server
 from draft_analysis.data.ingest import ROLES
 from draft_analysis.engine.endgame import final_roles, win_prob
 from draft_analysis.engine.scorer import LOW_DATA, PENALTY, RARE_LATELY
-from draft_analysis.engine.search import ORDER, clear_best, move_values, pick_confidence, value_after
+from draft_analysis.engine.search import ORDER, PASS, clear_best, move_values, pick_confidence, value_after
 from draft_analysis.paths import PROCESSED_DIR
 from draft_analysis.ratings.baseline import TEST_END
 from test_endgame import make_scorer
@@ -90,11 +90,11 @@ def test_soloq_only_roles_are_shown_apart(scorer):
 
 
 @pytest.mark.parametrize("step", [0, 5, 8])
-def test_moves_outside_the_shortlist_are_searched_as_deep(scorer, step):
+def test_every_champion_is_searched_as_deep(scorer, step):
     moves = [None, *scorer.names[:step]][:step]
     st, out = server.position(scorer, "blue", moves, []), server.evaluate("blue", moves)
-    root = set(move_values(scorer, st)[0].tolist())
-    c = next(c for c, n in enumerate(scorer.names) if n in out["pool"] and out["pool"][n]["win"] is not None and c not in root)
+    assert set(st.draft().available(len(scorer.names))) == set(move_values(scorer, st)[0].tolist()) - {PASS}
+    c = [c for c, n in enumerate(scorer.names) if n in out["pool"] and out["pool"][n]["win"] is not None][-1]
     fix = unpenalize(scorer, out)
     assert out["pool"][scorer.names[c]]["win"] == pytest.approx(100 * win_prob(value_after(scorer, st, c) + fix, out["side"]))
 

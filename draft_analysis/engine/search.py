@@ -13,8 +13,8 @@ share one table, and a ban is only tried if it hits the other team's winning pla
 tests/test_search.py checks it against brute force. The pool is the only approximation: a much wider one changed 40
 real states by 0.06 win% points on average, 0.6 at most (with themes, the value of 24 states: 0.13, 0.4 at most).
 
-Phase 1 (bans and picks 1-6) is too deep for that, so it's searched like a chess engine: shallow() tries the ROOT most
-promising moves and the enemy's WIDTH most promising replies (one move more at LAST_BANS), and position_value() judges the result directly: the
+Phase 1 (bans and picks 1-6) is too deep for that, so it's searched like a chess engine: shallow() tries every
+champion and the enemy's WIDTH most promising replies (one move more at LAST_BANS), and position_value() judges the result directly: the
 picks so far, the best champions still there for the open roles, and who picks next. Until 2026-12-23 each move was
 judged by one greedy play-out to the endgame instead. One bad pick somewhere in it moved the value by several points,
 so the values jumped by 2.1 points per step along the search's own best moves, where they should stay flat.
@@ -46,9 +46,9 @@ ORDER = ([("F", "ban"), ("S", "ban")] * 3 + [("F", "pick"), ("S", "pick"), ("S",
          + [("S", "ban"), ("F", "ban")] * 2 + [("S", "pick"), ("F", "pick"), ("F", "pick"), ("S", "pick")])
 PHASE2_BANS, ENDGAME_START = 12, 16  # positions in ORDER
 PASS = -1  # a ban that removes nothing that matters (or a missed ban)
-# Phase-1 search: moves looked ahead, replies tried, moves tried (see calibrate). With the pairs from the final stats, 3 moves aren't
+# Phase-1 search: moves looked ahead, replies tried (see calibrate). With the pairs from the final stats, 3 moves aren't
 # better: 6 of 10 drafts played by the tool have a step over 2 points either way, and it takes about five times as long
-DEPTH, WIDTH, ROOT = 2, 12, 20
+DEPTH, WIDTH = 2, 12
 # The last two bans look one move further, so they see the enemy answer the first pick. Without it the value dropped by ~1.3 points at
 # these bans once matchups and themes counted in full, and 26% of drafts had a step over 2 points (7% with it, 22% since the ratings
 # changed on 2026-12-25, spread over all steps). Judged one move
@@ -65,6 +65,9 @@ TIED = 2 / 3
 # clear_best: how sure the tool must be to call one early pick clearly better instead of a matter of style. Judgment (3 to 1
 # odds): 1.5% of the first six picks in 240 real 2026 drafts. Only the tool's own numbers: what pros pick doesn't count (Arvind).
 CLEAR = 0.75
+# Early picks further than this behind the best one (win% points) aren't options. Played out by the tool, 10 first picks moved by about 2
+# points, so closer ones can't be told apart. Leaves 4 to 7 well-known champions at a typical early pick (40 real 2026 drafts).
+CLOSE = 2.0
 # pick_confidence: extra sd (logits) because two different picks also lead to different later picks. From the solver's full
 # lines in the last four picks of 185 real 2025 games: 0.17 fitted on half of them, and 0.15 left no bias on the other half
 # (without it, probabilities were 3 points too sure on average, 6 at S's 4th pick). Assumed to hold for the first six picks.
@@ -405,15 +408,16 @@ def value_after(scorer, st, champ):
 
 
 def shallow_moves(scorer, st):
-    """Values of the ROOT best greedy candidates at the current decision."""
-    moves = shallow_candidates(scorer, st, ROOT)
+    """Values of every champion left at the current decision (and of no ban). Not a shortlist by strength: that skipped safe picks for
+    stronger ones that are easy to counter, and missed the best pick by over 0.5 points in 13% of 200 early picks from real drafts."""
+    moves = [int(c) for c in st.draft().available(len(scorer.names))] + ([PASS] if st.to_move()[1] == "ban" else [])
     return np.array(moves), np.array([value_after(scorer, st, c) for c in moves])
 
 
 def move_values(scorer, st):
     """Blue win logit under best play after each candidate move at the current decision: exact in the endgame
-    (every legal pick) and phase-2 bans (every distinct ban), shallow search in phase 1 (the ROOT best by greedy
-    score). Returns (champion ids, PASS = no ban; logits)."""
+    (every legal pick) and phase-2 bans (every distinct ban), shallow search in phase 1 (every
+    champion). Returns (champion ids, PASS = no ban; logits)."""
     if st.step >= ENDGAME_START:
         root, z, _ = solve(scorer, st.draft())
         return root, z
@@ -615,7 +619,7 @@ def validate(n=240, procs=8):
                            columns=["game", "step", "side", "kind", "rank", "regret", "pass"])
     res["phase"] = np.select([res.step < 6, res.step < PHASE2_BANS], ["phase-1 bans", "phase-1 picks"], "phase-2 bans")
     print(f"{n} sampled 2026 games, {time.time() - t:.0f}s. rank = among the searched moves "
-          f"(phase 1: the {ROOT} best-looking plus the actual; phase 2: every distinct ban); regret in win-probability points")
+          f"(phase 1: every champion; phase 2: every distinct ban); regret in win-probability points")
     print(res.groupby("phase").agg(n=("rank", "size"), top1=("rank", lambda r: (r == 1).mean()), top5=("rank", lambda r: (r <= 5).mean()),
                                    median_rank=("rank", "median"), mean_regret=("regret", lambda x: 100 * x.mean()),
                                    median_regret=("regret", lambda x: 100 * x.median()), no_ban=("pass", "mean")).round(3).to_string())
@@ -729,7 +733,7 @@ def main():
     t = time.time()
     side, kind, table = recommend(sc, st, args.top)
     how = ("exact" if st.step >= ENDGAME_START else "searched to the end over the champions that matter" if st.step >= PHASE2_BANS
-           else f"rough: the {ROOT} best-looking moves, each played out quickly")
+           else "rough: every champion, judged after the enemy's best reply")
     print(f"{side} to {kind} (draft position {st.step + 1} of 20, {how}, {time.time() - t:.1f}s). win% = {side}'s win "
           "probability under best play by both teams (side + draft, equal teams, strength - kappa x sd). For a ban, "
           "role/strength/sd/coverage are the champion's for the opponent. sd = uncertainty of strength (0.04 is ~1 win% point); "

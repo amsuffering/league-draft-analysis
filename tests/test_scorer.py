@@ -57,6 +57,21 @@ def test_outlook_shows_what_the_pairs_are_worth():
                     assert (v > 0) == (kind == "good into") and v == (sc.lane[r, 0, c] if q == r else sc.against[0, c])
 
 
+def test_swing_is_the_spread_over_the_enemy_picks_still_to_come():
+    """Champions that are gone and roles the enemy has filled don't count, and pros' usual picks count for more."""
+    rng = np.random.default_rng(3)
+    sc = make_scorer(rng, 30)
+    sc.recent = rng.random((30, 5))
+    open_to, left = np.arange(30) >= 8, np.array([True, False, True, False, False])
+    for c, r in ((0, 0), (1, 1), (2, 2)):
+        spread = 0
+        for q in np.flatnonzero(left):
+            v, w = (sc.lane[r] if q == r else sc.against)[c, 8:], sc.recent[8:, q]
+            spread += np.average((v - np.average(v, weights=w)) ** 2, weights=w)
+        assert np.isclose(sc.swing(open_to, left)[c, r], np.sqrt(spread))
+    assert (sc.swing(open_to, np.zeros(5, bool)) == 0).all()
+
+
 def test_only_side_favours_blue():
     """Equal teams: swapping the two drafts flips everything except the side term."""
     rng = np.random.default_rng(0)

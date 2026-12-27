@@ -57,6 +57,9 @@ SOLOQ_SHARE = 0.30
 SCALE = (1.13, 0.75)
 # Labels only, no effect on values or ranking; both numbers are judgment. Look again if they show up on real meta picks.
 LOW_DATA = 100.0  # below this coverage a win rate is uncertain by 5+ points: "little data" (27% of top endgame picks)
+# Scorer.swing in logits (0.04 ~ 1 point): up to the first is "safe to blind", from the second on "easy to counter". Thirds of the 100
+# champion-roles pros used in late 2026, before any pick (2.0 and 2.6 points). Look again when the pair tables change.
+SAFE, RISKY = 0.080, 0.104
 RARE_LATELY = 0.03  # picked or banned in fewer of the last 90 days' pro games: "rare lately" (strength_table.recent_share)
 
 
@@ -142,6 +145,20 @@ class Scorer:
         enemies = np.where(q == r, self.lane[r, c, j], self.against[c, j])
         best = lambda v: [(int(j[i]), int(q[i]), float(v[i])) for i in np.argsort(-v, kind="stable")[:k] if v[i] > 0]
         return {"with": best(mates), "good into": best(enemies), "bad into": [(i, s, -v) for i, s, v in best(-enemies)]}
+
+    def swing(self, open_to, enemy_open):
+        """How much a pick still depends on what the enemy takes: champions x 5 roles, in logits. The spread (sd) of its matchup values
+        over the champions pros use lately in each role the enemy hasn't filled, all roles together. Low = safe to blind, high = easy to
+        counter, but also the best counter itself. It isn't a cost: the search already lets the enemy answer. open_to: mask of the
+        champions still there. enemy_open: 5 booleans. (Idea: MachineLoLing's videos on "blindability".)"""
+        out = np.zeros(self.value.shape)
+        for q in np.flatnonzero(enemy_open):
+            w = np.where(open_to, self.recent[:, q], 0)
+            w = w / max(w.sum(), 1e-9)
+            for r in range(5):
+                v = self.lane[r] if r == q else self.against
+                out[:, r] += v ** 2 @ w - (v @ w) ** 2
+        return np.sqrt(np.maximum(out, 0))
 
     def score_roles(self, blue, red):
         """blue, red: (n, 5) champion ids in role order. Blue win logit."""
