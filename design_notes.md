@@ -84,6 +84,7 @@ Attacked afterwards, on 2026 too, without changing anything:
 - **Not a leak:** with all results, stats and drafts from July 2026 on scrambled, the forecasts of June stay the same. **Not team strength:** what the new terms add doesn't go with the team rating (correlation 0.02), and what they add in the other games between the same two teams that day says little about this one (B x0.23 ± 0.22, its own draft x1.18 ± 0.18). **Not one lucky patch or league:** intervals by patch, week, league and team exclude 0 too, 9 of 10 months gain.
 - **What brings it (B):** SoloQ pairs +0.0019, ratings from how games were won +0.0007, shifts +0.0007. Only the shifts use players' ranks, which are those of late 2026, so that part may be a bit flattered.
 - **Mostly from smaller leagues.** 2026: +0.0050 there, +0.0002 ± 0.0025 in the top regions and international events (3,453 games), where the new part delivers x0.50 ± 0.28 of its size against x1.71 ± 0.21. In 2024-25 the top regions did gain (+0.0015 [0.0000, +0.0030]). Perhaps smaller leagues play more like SoloQ. A weight per kind of league is an idea for the next test set.
+- **The tool itself** (its monthly tables and `SCALE`, roles as played, same games): 0.0123 with `DRAFT_PAIRS=stats` against 0.0090 now, +0.0033 [+0.0020, +0.0047]; top regions +0.0002. `SCALE` changes neither by more than 0.0001. Its tests pass in both modes.
 
 The steps, on April 2024 to December 2025:
 
