@@ -92,7 +92,7 @@ Branch `t3/improve-draft-analysis`, not merged or pushed. All 153 tests pass.
 - **Daily instead of weekly refits:** +0.0002 on the draft part. The project's own 2026 test already does that.
 - **Sharing shifts between champions with alike items:** +0.0001. Twice as many top lobbies: 0.0001 to 0.0002.
 
-## For design_notes.md
+## For experiments.md
 Already in the notes on this branch, in the section "Draft hunt". The short version:
 
 > The draft hunt (December 2026) raised the draft score from 0.0066 to 0.0091 for forecasts (x1.38) and 0.0083 for the tool (x1.26) on April 2024 to December 2025; not confirmed on 2026. What worked: SoloQ pairs read from final stats, ratings that see how games were won, four-week shifts in SoloQ's top lobbies, and for forecasts who plays a champion and play styles. What didn't: SoloQ strength levels, trios, networks on whole drafts, patch notes. What's missing is ordinary uncertainty about champion strength from too few pro games; champions and pairs known exactly would be worth about 0.018 to 0.025.

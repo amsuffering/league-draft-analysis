@@ -3,7 +3,7 @@
 
 # Champion scaling: log (branch t3/champion-scaling-measure-and-test)
 
-Scaling: how a champion's strength changes with game time. ± is one standard error, "points" are win% points, log loss as in design_notes.md.
+Scaling: how a champion's strength changes with game time. ± is one standard error, "points" are win% points, log loss as in experiments.md.
 Run from the worktree's root with MAIN/.venv/bin/python and a `timeout`. Results of the scripts are kept in `data/scaling/log/` (not in git).
 
 ## Before starting

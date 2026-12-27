@@ -48,7 +48,7 @@ from draft_analysis.paths import PROCESSED_DIR, versioned
 STRENGTH_DIR = versioned("strength")
 SIGMA, REVERT = 0.12, 40.0  # draft model v1: best of sigma 0.08-0.25 x revert 5-1000 on 2024-25, flat near the top
 OFFROLE = 90.0  # role-share half-life in days (90 and 365 tied in tuning)
-PAIRS = os.environ.get("DRAFT_PAIRS", "stats")  # "themes" is the older version. "stats" beats it on 2024-25 and on 2026 (README.md)
+PAIRS = os.environ.get("DRAFT_PAIRS", "stats")  # "themes" is the older version. "stats" beats it on 2024-25 and on 2026 (experiments.md)
 SUFFIX = {False: "", "themes": "_themes_margins", "stats": "_stats"}
 
 

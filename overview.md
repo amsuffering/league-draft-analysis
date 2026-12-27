@@ -370,7 +370,7 @@ An earlier check used champion strengths alone. In 5,281 games in 2026, the team
 
 Pick and ban rates added little once the model knew team strength. Accounting for pick order barely moved the ratings, even for champions often picked blind.
 
-Using SoloQ to estimate a champion's individual strength across patches improved log loss by 0.00019 on 9,524 pro games in 2025. The 95% interval ran from −0.00006 to +0.00044, below the 0.0005 minimum set in advance. The project kept individual champion ratings based on pro games. The [experiment notes](README.md#everything-i-tried) record the other experiments and their results.
+Using SoloQ to estimate a champion's individual strength across patches improved log loss by 0.00019 on 9,524 pro games in 2025. The 95% interval ran from −0.00006 to +0.00044, below the 0.0005 minimum set in advance. The project kept individual champion ratings based on pro games. The [experiment notes](experiments.md) record the other experiments and their results.
 
 ## Running the example
 

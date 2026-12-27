@@ -12,14 +12,14 @@ This predicts later SoloQ games better than separate groups of champions, hand-m
 
 Lane pull: soloq_pairs shrinks a lane matchup or bot-sup duo with few games towards 0. The themes know better where it should
 land, so the tables also hold what to add to it: towards a multiple of the pair's theme value (1.2-1.8 in lanes, 0.3-0.4 for
-duos, learned per role), less the more games the pair has. Its gain on 2025 pro games is small and not proof (README.md).
+duos, learned per role), less the more games the pair has. Its gain on 2025 pro games is small and not proof (experiments.md).
 
 Pro games decide how much it all counts: one weight, fitted together with the champion ratings (strength_table.fit).
 learn_weight fits it on top of finished ratings instead, as in the 2026 test.
 
 The first version (soft=True) dropped every pattern that random results could make. It is the one tested on 2026
 (tests/test_results.py), and its tables are still made, to compare the two on the games after baseline.TEST_END. The
-new one must not be scored on 2026 pro games. Experiments: README.md.
+new one must not be scored on 2026 pro games. Experiments: experiments.md.
 
 As-of: like soloq_pairs, a month uses SoloQ games before its first day. Tables: data/soloq_themes/pooled_<settings and SoloQ
 games>/<cut>.parquet with kind, a, b (each pair once, a before b), value in logits: a's edge over b, or what a and b add
@@ -43,7 +43,7 @@ from draft_analysis.paths import DATA_DIR, PROCESSED_DIR
 ENEMIES = [(i, j) for i in range(5) for j in range(5) if i != j]  # role pairs; the lane itself is in soloq_pairs
 MATES = [(i, j) for i, j in itertools.combinations(range(5), 2) if (i, j) != (3, 4)]  # bot-sup is too
 PATTERNS = 24  # more than stand out from noise, the fit shrinks the rest
-OWN_SD = dict(against=0.015, beside=0.01)  # prior sd of a pair's own value, in logits. Both chosen on SoloQ games (README.md)
+OWN_SD = dict(against=0.015, beside=0.01)  # prior sd of a pair's own value, in logits. Both chosen on SoloQ games (experiments.md)
 MIN_INFO = 200  # soft only: pairs with less (~800 games) get 0: scaling a pattern back to a rare pair multiplies its noise. Judgment
 
 
