@@ -21,8 +21,8 @@ how much pro data is behind it, so search can't exploit a champion-role that won
   weights' own uncertainty (~0.02) isn't added to sd. The model's per-game term uses role shares as of each
   game's day, so for games after the cut the table's off-role part is an approximation.
 
-pairs=True is what the tool uses: PAIRS says from which tables. DRAFT_PAIRS=stats in the environment switches the tool to the
-pairs learned from SoloQ's final stats (soloq_stats.py), "themes" to the ones learned from results. With "stats", a strength is also the
+pairs=True is what the tool uses: PAIRS says from which tables. "stats" are the pairs learned from SoloQ's final stats (soloq_stats.py);
+DRAFT_PAIRS=themes in the environment goes back to the older ones, learned from results. With "stats", a strength is also the
 average of the fit's own and what how_won.py says from how the champion's games were won, plus what the champion's latest shift in SoloQ's
 top lobbies is worth (soloq_shift.py). Its sd stays the fit's own, so it's a bit too large.
 
@@ -48,7 +48,7 @@ from draft_analysis.paths import PROCESSED_DIR, versioned
 STRENGTH_DIR = versioned("strength")
 SIGMA, REVERT = 0.12, 40.0  # draft model v1: best of sigma 0.08-0.25 x revert 5-1000 on 2024-25, flat near the top
 OFFROLE = 90.0  # role-share half-life in days (90 and 365 tied in tuning)
-PAIRS = os.environ.get("DRAFT_PAIRS", "themes")  # or "stats": better on 2024-25 and on 2026 (design_notes.md), not switched on yet
+PAIRS = os.environ.get("DRAFT_PAIRS", "stats")  # "themes" is the older version. "stats" beats it on 2024-25 and on 2026 (design_notes.md)
 SUFFIX = {False: "", "themes": "_themes_margins", "stats": "_stats"}
 
 

@@ -187,9 +187,19 @@ Substituting the fitted count gives $m_{\mathrm{TK}}\approx 0.08^2(1022-1000.7)\
 
 The pro fit learns one weight $w_{\mathrm{pairs}}$ for the sum of the SoloQ counters and duos. In the October replay it was 0.9466. Tristana's term contributed $w_{\mathrm{pairs}}m_{\mathrm{TK}}\approx 0.9466\times0.1363\approx 0.1290$ logits. With every other term held fixed, adding this matchup moves TES from **55.66% to 58.82%**.
 
+### What changed on December 26, 2026
+
+*The worked example and the two sections around this one describe an older version, so today's tool gives somewhat different numbers.* Three things are new:
+
+- **All pairs come from SoloQ's final stats** ([soloq_stats.py](draft_analysis/model/soloq_stats.py)), not only from who won. Gold, towers and kills show the same effect with less luck, so a pair needs far fewer games. This covers every lane, duo, enemy and teammate, and replaces the older lane, duo and theme tables below.
+- **Champion ratings also see how clearly pro games were won** ([how_won.py](draft_analysis/model/how_won.py)). The tool averages them with the ratings from results alone.
+- **Recent shifts in SoloQ's top lobbies count** ([soloq_shift.py](draft_analysis/model/soloq_shift.py)): whether a champion wins more or less there in the last four weeks than it usually does.
+
+On January to October 2026, scored once, the draft became worth 0.0115 in log loss instead of 0.0082, with the team ratings held fixed (gain 0.0032, 95% interval 0.0018 to 0.0047). Most of that is in smaller leagues. In the top regions there was no clear gain or loss.
+
 ### Themes: the rest of the draft
 
-*Added on December 24, 2026. The worked example in this document predates themes and the newer team ratings, so today's tool gives somewhat different numbers for it.*
+*The older version, used until December 26, 2026. The new pair tables have the same kinds of pairs.*
 
 Lanes and bot-sup duos cover 5 of the 25 enemy pairs and 1 of the 10 pairs of teammates on each side. A **theme** covers the others: who a champion does well with and against, whatever their roles. Sylas into Malphite, for example.
 
@@ -316,7 +326,7 @@ Always predicting 50% costs $-\ln(0.5)\approx 0.6931$. **Accuracy** counts the f
 | Team strength, champion ratings and SoloQ pairs | 0.5903 | 67.9% |
 | The same with themes (first version) | **0.5893** | **67.9%** |
 
-The tool now uses a second version of the themes, described above. It hasn't been scored on 2026, because those games already tested the first version. On April to December 2025 it improved log loss from 0.6017 to 0.6011. It was chosen after seeing results on those months, so treat that as encouraging, not as proof. The next proper test uses games from October 31, 2026 on.
+The tool has since moved on to the ratings of December 26, 2026, described above with their own result on these games. The next proper test uses games from October 31, 2026 on.
 
 ## How reliable are the results?
 
