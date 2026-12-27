@@ -8,7 +8,8 @@ every answer is kept, so stepping back is instant.
 - Real drafts use the fit from before the game's month, so the tool never saw the game. Games from baseline.TEST_END
   on are the next test set and aren't offered.
 - Drafting by hand uses the fit on all games and the latest patch, like `search recommend`.
-- The first six picks are shown as options in no order, with where each leads instead of how much better it is. They're
+- The first six picks are shown as options in no order, only those close to the best (search.CLOSE), with where each leads and
+  how much it depends on the enemy's next picks (Scorer.swing) instead of how much better it is. They're
   mostly a choice of style, and the tool's lead there didn't predict Arvind's answers in a blind review (design_notes.md).
 - Portraits and classes come from Riot's Data Dragon, downloaded once per game version to data/ddragon/. It has no role
   data, so a champion's roles are the ones the scorer lets it play (Scorer.eligible), from pro games.
@@ -41,8 +42,8 @@ from draft_analysis.data.ingest import ROLES
 from draft_analysis.engine.endgame import final_roles, win_prob
 from draft_analysis.engine.endgame import recommend as endgame_recommend
 from draft_analysis.engine.scorer import LOW_DATA, PENALTY, RARE_LATELY, Scorer
-from draft_analysis.engine.search import (ENDGAME_START, ORDER, PASS, PERMS_K, PHASE2_BANS, State, clear_best, full_draft, game_state,
-                                          move_values, pick_confidence, roles_so_far, value_after)
+from draft_analysis.engine.search import (CLOSE, ENDGAME_START, ORDER, PASS, PERMS_K, PHASE2_BANS, State, clear_best, full_draft,
+                                          game_state, move_values, pick_confidence, roles_so_far)
 from draft_analysis.engine.strength_table import fit_path, load_table, patch_order
 from draft_analysis.model.champions import fearless_locks
 from draft_analysis.paths import DATA_DIR, PROCESSED_DIR
@@ -279,6 +280,18 @@ def outlook(sc, roles, side, c, r, available):
     return {k: [sc.names[x] for x, _, _ in found[k]] for k, found in (("with", mates), ("good into", enemies), ("bad into", enemies))}
 
 
+def blind_labels(sc, open_to, enemy_open):
+    """champions x 5 roles: "safe" to blind, "risky" (easy to counter) or None, from Scorer.swing. The limits are those of
+    scorer.SAFE and RISKY, thirds of the 100 champion-roles pros use most before any pick, but taken from this fit: older ones know
+    matchups from less SoloQ data, so all their swings are smaller, and fixed limits called 83-100% of champions safe in 2025."""
+    if not sc.lane.any():  # games before 2025 have no matchup data
+        return np.full(sc.value.shape, None)
+    usual = np.argsort(-np.where(sc.eligible, sc.recent, 0), axis=None)[:100]
+    safe, risky = np.percentile(sc.swing(np.ones(len(sc.names), bool), np.ones(5, bool)).ravel()[usual], [100 / 3, 200 / 3])
+    swing = sc.swing(open_to, enemy_open)
+    return np.where(swing <= safe, "safe", np.where(swing >= risky, "risky", None))
+
+
 def evaluate(first, moves, fearless=(), row=None, actual=None, has_actual=False):
     """The tool's view of one position: its best moves for the side to act and, if given, how the real move compares."""
     sc = scorer_for(row)
@@ -298,18 +311,20 @@ def evaluate(first, moves, fearless=(), row=None, actual=None, has_actual=False)
     order = np.argsort(-p, kind="stable")
     other = "red" if side == "blue" else "blue"
     who = side if kind == "pick" else other  # a ban is worth what the champion would bring the other team
-    # Every champion still there, also those the search didn't try
+    # Every champion still there: a ban outside the phase-2 pool counts as no ban (search.phase2_moves)
     values = dict(zip(root.tolist(), z.tolist()))
     available = [int(c) for c in st.draft().available(len(sc.names))]
     for c in available:
-        if c not in values:  # a ban outside the phase-2 pool counts as no ban (search.phase2_moves)
-            values[c] = values[PASS] if st.step >= PHASE2_BANS else value_after(sc, st, c)
+        if c not in values:
+            values[c] = values[PASS]
     wins = {c: 100 * float(win_prob(v + fix, side)) for c, v in values.items()}
     early = kind == "pick" and st.step < PHASE2_BANS
     sure = {}  # last four picks only: how likely the best one is really better than each other one, and which are tied
     if kind == "pick" and not early:
         beaten, group = pick_confidence(sc, st, list(values), list(values.values()))
         sure = {c: {"beaten": float(b), "group": int(g)} for c, b, g in zip(values, beaten, group)}
+    if early:
+        blind = blind_labels(sc, np.isin(np.arange(len(sc.names)), available), roles[other] < 0)
     pool = {}
     for c in available:
         options = role_options(sc, st, roles, who, c, len(odd[who]))
@@ -317,10 +332,10 @@ def evaluate(first, moves, fearless=(), row=None, actual=None, has_actual=False)
         pool[sc.names[c]] = {"win": wins[c] if options or kind == "ban" else None, "roles": options} | sure.get(c, {})
         if early:
             for o in options:
-                o["outlook"] = outlook(sc, roles, side, c, ROLES.index(o["role"]), available)
+                r = ROLES.index(o["role"])
+                o["outlook"] = outlook(sc, roles, side, c, r, available)
+                o["blind"] = blind[c, r]
     ranked = [int(root[i]) for i in order]
-    if st.step < PHASE2_BANS:  # the search tries few moves here, but the others were just valued the same way
-        ranked += sorted(set(available) - set(ranked), key=lambda c: -wins[c])
     suggestions, plain = [], 0
     for c in ranked:
         if plain == TOP:
@@ -338,9 +353,13 @@ def evaluate(first, moves, fearless=(), row=None, actual=None, has_actual=False)
     out |= {"complete": False, "side": side, "kind": kind, "blue_win": float(p.max() if side == "blue" else 100 - p.max()),
             "quality": "exact" if st.step >= ENDGAME_START else "near-exact" if st.step >= PHASE2_BANS else "rough",
             "suggestions": suggestions, "considered": len(root), "pool": pool, "actual": None}
-    if early:  # best first; the page shows the first few in no order, except when the tool is sure that one beats every other
-        out["options"] = [n for n in (s["champion"] for s in suggestions) if pool[n]["roles"]]
-        best = suggestions[0]["champion"]
+    if early:  # best first; the page shows them in no order, except when the tool is sure that one beats every other
+        names = [sc.names[c] for c in ranked if pool[sc.names[c]]["roles"]]
+        # The page measures CLOSE from the best one it shows, and its settings can hide those with a label
+        plain = [n for n in names if not (pool[n]["roles"][0]["low_data"] or pool[n]["roles"][0]["rare"])]
+        lowest = pool[(plain or names)[0]]["win"] - CLOSE
+        out |= {"options": [n for n in names if pool[n]["win"] >= lowest], "close": CLOSE}
+        best = names[0]
         out["clear"] = best if best in out["options"] and clear_best(pick_confidence(sc, st, root, z)[0]) else None
     if has_actual:
         c = position(sc, first, [*moves, actual], fearless) and (PASS if actual is None else sc.ids([actual])[0])

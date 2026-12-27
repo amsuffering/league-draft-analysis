@@ -9,7 +9,7 @@ from draft_analysis.app import server
 from draft_analysis.data.ingest import ROLES
 from draft_analysis.engine.endgame import final_roles, win_prob
 from draft_analysis.engine.scorer import LOW_DATA, PENALTY, RARE_LATELY
-from draft_analysis.engine.search import ORDER, PASS, clear_best, move_values, pick_confidence, value_after
+from draft_analysis.engine.search import CLOSE, ORDER, PASS, clear_best, move_values, pick_confidence, value_after
 from draft_analysis.paths import PROCESSED_DIR
 from draft_analysis.ratings.baseline import TEST_END
 from test_endgame import make_scorer
@@ -52,8 +52,9 @@ def test_hover_card_agrees_with_the_analysis(scorer, step):
         card = out["pool"].get(s["champion"])
         if card and card["roles"]:
             assert card["win"] == pytest.approx(s["win"])
-            assert card["roles"][0] == {k: s[k] for k in card["roles"][0] if k != "outlook"} | {
-                k: v for k, v in card["roles"][0].items() if k == "outlook"}  # the likeliest role comes first
+            early = {"outlook", "blind"}  # only on the card
+            assert {k: v for k, v in card["roles"][0].items() if k not in early} == {
+                k: s[k] for k in card["roles"][0] if k not in early}  # the likeliest role comes first
 
 
 def test_a_flex_champion_gets_a_card_line_per_open_role(scorer):
@@ -125,15 +126,47 @@ def test_labels_are_about_the_role_the_champion_would_play(scorer):
 
 
 def test_early_picks_are_options_without_an_order(scorer):
+    scorer.coverage = np.full(scorer.coverage.shape, 2.0 * LOW_DATA)
     moves = [None] * 6 + scorer.names[:2]
     out = server.evaluate("blue", moves)
     names, z = move_values(scorer, server.position(scorer, "blue", moves, []))
     best = [scorer.names[c] for c in names[np.argsort(z if out["side"] == "blue" else -z)[::-1]]]
     fits = [n for n in best if out["pool"][n]["roles"]]
-    assert set(out["options"][:8]) == set(fits[:8])  # the page sorts them by role
+    win = {n: out["pool"][n]["win"] for n in fits}
+    assert out["options"] == [n for n in fits if win[n] >= win[fits[0]] - CLOSE] and out["close"] == CLOSE  # the page sorts them by role
+    assert len(out["options"]) < len(fits)
     assert "group" not in out["pool"][best[0]] and "beaten" not in out["pool"][best[0]]
     for later in ([None] * 5, [None, *scorer.names[:15]], [None, *scorer.names[:16]]):  # bans and the last picks keep theirs
         assert "options" not in server.evaluate("blue", later)
+
+
+def test_close_options_remain_when_the_best_are_hidden(scorer):
+    """The page measures CLOSE from the best one it shows, so the options reach that far below the best one without a label."""
+    moves = [None] * 6
+    scorer.coverage = np.full(scorer.coverage.shape, 2.0 * LOW_DATA)
+    usual = server.evaluate("blue", moves)["options"]
+    scorer.coverage[scorer.ids(usual)] = 0
+    out = server.evaluate("blue", moves)
+    win = {n: x["win"] for n, x in out["pool"].items() if x["roles"]}
+    best = max(w for n, w in win.items() if n not in usual)
+    assert set(out["options"]) == {n for n, w in win.items() if w >= best - CLOSE} > set(usual)
+
+
+def test_blind_labels_only_describe(scorer):
+    """Thirds of pros' usual champions before any pick, dropping once the enemy has picked, and without any effect on the options."""
+    everyone, n = np.ones(40, bool), len(scorer.names)
+    usual = np.zeros((n, 5), bool)
+    usual.ravel()[np.argsort(-np.where(scorer.eligible, scorer.recent, 0), axis=None)[:100]] = True
+    found = server.blind_labels(scorer, everyone, np.ones(5, bool))
+    for k in ("safe", "risky"):
+        assert (found[usual] == k).mean() == pytest.approx(1 / 3, abs=0.02)
+    assert (server.blind_labels(scorer, everyone, np.zeros(5, bool)) == "safe").all()
+    before = server.evaluate("blue", [None] * 6)
+    assert {o["blind"] for x in before["pool"].values() for o in x["roles"]} == {"safe", "risky", None}
+    json.dumps(before)
+    assert "blind" not in str(server.evaluate("blue", [None] * 5)["pool"])
+    scorer.lane = np.zeros_like(scorer.lane)  # games before 2025: nothing to tell
+    assert {o["blind"] for x in server.evaluate("blue", [None] * 6)["pool"].values() for o in x["roles"]} == {None}
 
 
 def test_only_a_clearly_better_early_pick_is_called_out(scorer):
@@ -149,7 +182,6 @@ def test_only_a_clearly_better_early_pick_is_called_out(scorer):
         root, z = move_values(scorer, st)
         sure = clear_best(pick_confidence(scorer, st, root, z)[0])
         assert out["clear"] == (out["suggestions"][0]["champion"] if sure else None)
-        assert len(out["options"]) > 1  # the alternatives stay
         called.append(out["clear"])
     assert called == [None, scorer.names[c]] and called[1] in out["options"]
 

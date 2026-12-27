@@ -81,6 +81,12 @@ const labels = {
   rare:['rare lately','Pros rarely picked or banned it in this role in the last 90 days.']
 };
 const labelsOf = a => Object.keys(labels).filter(k=>a?.[k]).map(k=>labels[k]);
+// How much an early pick's matchups still depend on the enemy. Information only, so nothing hides or sorts by it
+const blinds = {
+  safe:['safe to blind','Its matchups depend little on what the enemy still picks.'],
+  risky:['easy to counter','Its matchups depend a lot on what the enemy still picks. That also makes it a good counter once the enemy has picked.']
+};
+const blindLabel = o => blinds[o?.blind] ? `<small class="flex" title="${blinds[o.blind][1]}">${cap(blinds[o.blind][0])}</small>` : '';
 // The best n suggestions without a label the settings hide, and how many were passed over for that
 function unhidden(list, n) {
   const shown = [], hides = a => Object.keys(labels).some(k=>a[k] && !on(k));
@@ -90,6 +96,13 @@ function unhidden(list, n) {
     if (hides(a)) hidden++; else shown.push(a);
   }
   return {shown, hidden};
+}
+// Early picks: those close enough to the best one that isn't hidden, however few, and at most 8
+function closeOptions(r) {
+  const all = r.options.map(n=>({n, win:r.pool[n].win, ...r.pool[n].roles[0]}));
+  const best = unhidden(all,1).shown[0]?.win ?? all[0].win;
+  const {shown, hidden} = unhidden(all.filter(o=>o.win>=best-r.close), Infinity);
+  return {shown:shown.slice(0,8), total:shown.length, hidden};
 }
 const hiddenNote = n => n ? ` <button class="inline" data-do="settings">${n} hidden by your settings</button>` : '';
 const label = a => {
@@ -361,9 +374,9 @@ function certainty(name) {
 
 // Early picks: where a pick leads, instead of how much better it is
 const directions = {with:'Goes well with', 'good into':'Good into', 'bad into':'Bad into'};
-const outlook = (name, role) => {
+const inRole = (name, role) => {
   const all = answer()?.pool?.[name]?.roles || [];
-  return (all.find(o=>o.role===role) || all[0])?.outlook;
+  return all.find(o=>o.role===role) || all[0];
 };
 const leads = o => o ? Object.entries(directions).filter(([k])=>o[k].length)
   .map(([k,text])=>`<div class="lead"><span>${text}</span> ${o[k].map(safe).join(', ')}</div>`).join('') : '';
@@ -386,7 +399,7 @@ function showTip(button) {
       ${a.roles.map(o => {
         const context = [o.lane_vs && 'vs '+safe(o.lane_vs), o.duo_with && 'with '+safe(o.duo_with)].filter(Boolean).join(' · ');
         return `<div class="tip-row"><span><b>${icon(o.role,14)}${roles[o.role]}</b>
-          ${context?`<small>${context}</small>`:''}${label(o)}</span>${parts(o)}
+          ${context?`<small>${context}</small>`:''}${blindLabel(o)}${label(o)}</span>${parts(o)}
           ${reasons(o)?`<div class="why">${reasons(o)}</div>`:''}${o.outlook?`<div class="leads">${leads(o.outlook)}</div>`:''}</div>`;
       }).join('')}`;
   }
@@ -442,9 +455,9 @@ function actualCard(result, rough) {
     <button class="btn" data-do="reveal">Reveal move</button></div>`;
   if (result.options) return `<button class="actual" data-do="detail" data-val="actual" ${named(a)}>
     <span class="actual-top"><span class="photo">${picture(a.champion)}</span>
-    <span class="player"><small>Pro pick</small><strong>${safe(a.champion)}</strong>${callout(a.champion)}${label(a)}</span>
+    <span class="player"><small>Pro pick</small><strong>${safe(a.champion)}</strong>${callout(a.champion)}${a.odd_role?'':blindLabel(inRole(a.champion,a.role))}${label(a)}</span>
     <span class="metric"><small>Role</small><b>${roles[a.role]}</b></span></span>
-    ${a.odd_role?'<p>No open role the model supports.</p>':led(result)?`<span class="leads">${leads(outlook(a.champion,a.role))}</span>`:''}
+    ${a.odd_role?'<p>No open role the model supports.</p>':led(result)?`<span class="leads">${leads(inRole(a.champion,a.role)?.outlook)}</span>`:''}
     </button>`;
   const threshold = rough ? 0.5 : 0.05;
   const cost = Math.abs(a.cost)<threshold ? (rough ? '≈0 points' : '0.0 points') : a.cost<0 ? 'Ahead' :
@@ -505,7 +518,7 @@ function optionRows(r, shown) {
     const o = r.pool[n].roles[0];
     return `<button class="data-row option-row${led(r)?'':' alone'}" data-do="detail" data-val="option:${safe(n)}" ${named({champion:n})}>
       <span class="candidate"><span class="photo">${picture(n)}</span>
-        <span class="player"><strong>${safe(n)}</strong>${callout(n)}${visible()&&r.actual?.champion===n?'<small class="flex">Pro’s pick</small>':''}${label(o)}</span></span>
+        <span class="player"><strong>${safe(n)}</strong>${callout(n)}${visible()&&r.actual?.champion===n?'<small class="flex">Pro’s pick</small>':''}${blindLabel(o)}${label(o)}</span></span>
       ${led(r)?Object.keys(directions).map(k=>faces(o.outlook[k])).join(''):''}</button>`;
   }).join('')).join('');
 }
@@ -549,11 +562,11 @@ function renderResults() {
   } else if (r.complete) {
     body = summary(r);
   } else if (r.options) {
-    const {shown, hidden} = unhidden(r.options.map(n=>({n,...r.pool[n].roles[0]})),8), names = shown.map(o=>o.n);
+    const {shown, total, hidden} = closeOptions(r), names = shown.map(o=>o.n), within = `within ${r.close} points of the best`;
     body = `${actualCard(r,rough)}
       ${warning(r)}
       <div class="recommend"><h3>Good options</h3><button data-do="lineup" class="quiet">Lineup ${icon('next',15)}</button></div>
-      <p class="caption">${names.includes(r.clear)?`<b class="callout">${safe(r.clear)} is clearly better here by the tool’s numbers.</b> The others are in no order.`:'In no order.'} Early picks are mostly a choice of style and depend on the meta.${led(r)?'':' There’s no matchup data for this game’s period.'}${hiddenNote(hidden)}</p>
+      <p class="caption">${names.includes(r.clear)?`<b class="callout">${safe(r.clear)} is clearly better here by the tool’s numbers.</b> `:''}${total<2?'No other option is':total>names.length?`The best ${names.length} of ${total}`:'All'} ${within}${total<2?'':', in no order'}. Early picks are mostly a choice of style and depend on the meta.${led(r)?'':' There’s no matchup data for this game’s period.'}${hiddenNote(hidden)}</p>
       ${led(r)?`<div class="headings data-row option-row"><span>Champion</span>${Object.values(directions).map(text=>`<span>${text}</span>`).join('')}</div>`:''}
       <div class="table unordered">${optionRows(r,names) || nothing}</div>`;
   } else {
@@ -608,7 +621,7 @@ function detail(id) {
     ${a.champion ? `<div class="candidate"><span class="photo">${picture(a.champion)}</span>
       ${icon(a.role)}${roles[a.role]} · ${cap(side)}${!fromBoard&&r.kind==='ban'?' (denied)':''} ${label(a)}</div>` : ''}
     ${a.odd_role || odd(a.champion) ? '<p class="warning">Odd role. The model lacks evidence for this position.</p>':''}
-    ${!fromBoard && r.options ? `${callout(a.champion)}<div class="leads">${leads(outlook(a.champion,a.role))}</div>` : !fromBoard && !a.odd_role ? `<p>${cap(r.side)} win% after this ${r.kind} <b>${approx(a.win,r.quality==='rough')}%</b></p>${certainty(a.champion)?`<p>${certainty(a.champion)}</p>`:''}`:''}
+    ${!fromBoard && r.options ? `${callout(a.champion)}<div class="leads">${leads(inRole(a.champion,a.role)?.outlook)}</div>` : !fromBoard && !a.odd_role ? `<p>${cap(r.side)} win% after this ${r.kind} <b>${approx(a.win,r.quality==='rough')}%</b></p>${certainty(a.champion)?`<p>${certainty(a.champion)}</p>`:''}`:''}
     ${a.champion ? `
       <p>Approximate win% points</p>
       <div class="stat">Rating ${point(a.rating)}</div>
@@ -616,7 +629,7 @@ function detail(id) {
       <div class="stat">Bot–support duo ${a.duo_with?'with '+safe(a.duo_with):''} ${point(a.duo)}</div>
       <div class="stat">Themes ${point(a.themes)}</div>
       ${reasons(a)?`<div class="why">${reasons(a)}</div>`:''}` : ''}
-    ${labelsOf(a).map(([name,text])=>`<p>${cap(name)}: ${text}</p>`).join('')}
+    ${[!fromBoard && !a.odd_role && blinds[inRole(a.champion,a.role)?.blind], ...labelsOf(a)].filter(Boolean).map(([name,text])=>`<p>${cap(name)}: ${text}</p>`).join('')}
     ${a.then ? `<p>Best continuation · ${safe(a.then)}</p>`:''}
     ${fromBoard ? '<button data-do="lineup" class="btn">View lineup</button>' :
       `<button class="btn primary" data-do="${id==='actual'?'advance':a.champion?'play':'pass'}" data-val="${safe(a.champion)}">
@@ -695,9 +708,10 @@ const help = () => `
   <h3>Win% and cost</h3>
   <p>Blue win% assumes equally strong teams and optimal drafting from this position. The table shows win% for the side moving. Cost is the gap from its best evaluated option, in win% points.</p>
   <h3>Early picks</h3>
-  <p>Picks in steps 7–12 are mostly a choice of style, so the page shows good options by role, in no order, and where each one leads: champions still open that it goes well with, and that it's good or bad into. A pick is only called out as clearly better when the tool is at least 75% sure that it beats every other option, which is rare.</p>
+  <p>Picks in steps 7–12 are mostly a choice of style, so the page shows the good options by role, in no order: champions within 2 win% points of the best one your settings show, up to 8, because the tool can't tell closer ones apart. For each it shows where it leads: champions still open that it goes well with, and that it's good or bad into. A pick is only called out as clearly better when the tool is at least 75% sure that it beats every other option, which is rare.</p>
+  <p>${Object.values(blinds).map(([name,text])=>`<em>${name}</em>: ${text}`).join('<br>')}<br>Neither changes a pick's value. Picks in between have no label.</p>
   <h3>Search quality</h3>
-  <p>Rough means an early shortlist of bans. The sample rank compares the pro move only with moves searched. Near-exact searches key options to the end. Exact solves the remaining picks.</p>
+  <p>Rough means that every champion is tried, but only a few moves are searched ahead. Near-exact searches key options to the end. Exact solves the remaining picks.</p>
   <h3>Roles</h3>
   <p>The board lists every role a pick could still play. Roles marked SoloQ are played there, but not enough there or in pro games for the tool to allow them, so its numbers ignore them.</p>
   <h3>Tied picks</h3>
