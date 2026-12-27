@@ -281,8 +281,8 @@ def outlook(sc, roles, side, c, r, available):
 
 
 def blind_labels(sc, open_to, enemy_open):
-    """champions x 5 roles: "safe" to blind, "risky" (easy to counter) or None, from Scorer.swing. The limits are those of
-    scorer.SAFE and RISKY, thirds of the 100 champion-roles pros use most before any pick, but taken from this fit: older ones know
+    """champions x 5 roles: "safe" to blind, "risky" (easy to counter) or None, from Scorer.swing. The limits are
+    thirds of the 100 champion-roles pros use most, before any pick, taken from this fit: older ones know
     matchups from less SoloQ data, so all their swings are smaller, and fixed limits called 83-100% of champions safe in 2025."""
     if not sc.lane.any():  # games before 2025 have no matchup data
         return np.full(sc.value.shape, None)

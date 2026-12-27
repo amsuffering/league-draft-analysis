@@ -57,9 +57,6 @@ SOLOQ_SHARE = 0.30
 SCALE = (1.13, 0.75)
 # Labels only, no effect on values or ranking; both numbers are judgment. Look again if they show up on real meta picks.
 LOW_DATA = 100.0  # below this coverage a win rate is uncertain by 5+ points: "little data" (27% of top endgame picks)
-# Scorer.swing in logits (0.04 ~ 1 point): up to the first is "safe to blind", from the second on "easy to counter". Thirds of the 100
-# champion-roles pros used in late 2026, before any pick (2.0 and 2.6 points). Look again when the pair tables change.
-SAFE, RISKY = 0.080, 0.104
 RARE_LATELY = 0.03  # picked or banned in fewer of the last 90 days' pro games: "rare lately" (strength_table.recent_share)
 
 
