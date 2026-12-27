@@ -10,8 +10,8 @@ also built a model that knows who's playing, to see how much the draft helps pre
 
 **The short answer:** the draft matters, but who's playing matters far more. Knowing the
 players was enough to call 67.0% of games, and adding the draft made it 67.9%. My newest draft
-model predicts better than my previous one in smaller leagues. In the top leagues I can't show
-that it does.
+model doesn't call more winners than my previous one, but its win chances are more accurate in
+smaller leagues. In the top leagues I can't show that they are.
 
 ![The draft tool showing the teams' picks and bans, win chances and suggested moves](figures/draft-tool.png)
 
@@ -88,6 +88,8 @@ I froze the latest changes and [tested them once](draft_hunt/test2026_result.txt
 The tool's draft model gained **0.00323**. The 95% interval was 0.00182 to 0.00471.
 I estimated that range by repeatedly drawing whole series of games at random with
 replacement and comparing both models on each sample. That's a paired bootstrap.
+The new model still calls about the same share of winners, 68.1% against 68.2%. What improved
+is how close its percentages are to what happens.
 
 Almost all of that gain came from smaller leagues. In the top regions and international
 events the gain was 0.0002, too small to tell from noise. And these tests only tell me
@@ -96,7 +98,8 @@ followed the suggestions.
 
 The saved forecasts are in the repo, so you can recompute these draft scores with
 [recheck.py](draft_hunt/recheck.py). That checks the arithmetic. Making the forecasts again
-takes the full data.
+takes the full data. One known flaw: a player's home league is worked out from the whole year,
+including later games. It affects the old and new models alike.
 
 ## What I learned
 

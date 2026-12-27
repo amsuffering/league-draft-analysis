@@ -29,4 +29,5 @@ def test_the_saved_forecasts_give_the_result_in_the_readme(monkeypatch):
     s, year = recheck.scores(g), g.month >= "2026"
     assert year.sum() == 9832
     assert [s[m][year].mean() for m in ("previous", "tool", "forecast")] == pytest.approx([0.00823, 0.01146, 0.01174], abs=6e-6)
+    assert [s[m][year].mean() for m in ("previous called", "tool called")] == pytest.approx([0.682, 0.681], abs=5e-4)
     assert (s.tool - s.previous)[year & (g.top == 1)].mean() == pytest.approx(0.0002, abs=5e-5)

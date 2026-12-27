@@ -39,17 +39,19 @@ def team_part(teams, rest, y, month):
 
 
 def scores(g):
-    """The draft score of each game under each model."""
+    """The draft score of each game under each model, and whether the model called the winner ("<model> called")."""
     y, month = g.blue_win.to_numpy(float), g.month.to_numpy()
 
-    def loss(draft):
+    def forecast(draft):
         rest = g.side.to_numpy() + draft
-        z = rest + team_part(g.teams.to_numpy(), rest, y, month)
+        return rest + team_part(g.teams.to_numpy(), rest, y, month)
+
+    def loss(z):
         with np.errstate(invalid="ignore"):  # the first three months only calibrate the team ratings
             return np.logaddexp(0, np.where(y == 1, -z, z))
 
-    alone = loss(0.0)
-    return pd.DataFrame({m: alone - loss(g[m].to_numpy()) for m in MODELS})
+    alone, z = loss(forecast(0.0)), {m: forecast(g[m].to_numpy()) for m in MODELS}
+    return pd.DataFrame({m: alone - loss(z[m]) for m in MODELS} | {f"{m} called": (z[m] > 0) == (y == 1) for m in MODELS})
 
 
 def interval(value, series, n=2000):
@@ -67,7 +69,7 @@ def main():
         for m, label in MODELS.items():
             gain = (s[m] - s.previous)[k]
             low, high = interval(gain, g.series[k])
-            print(f"  {label:30} draft score {s[m][k].mean():.5f}" + (f", gain {gain.mean():+.5f} [{low:+.5f}, {high:+.5f}]" if m != "previous" else ""))
+            print(f"  {label:30} calls {s[m + ' called'][k].mean():.1%} of winners, draft score {s[m][k].mean():.5f}" + (f", gain {gain.mean():+.5f} [{low:+.5f}, {high:+.5f}]" if m != "previous" else ""))
 
 
 if __name__ == "__main__":
