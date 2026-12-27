@@ -3,7 +3,7 @@
 Why: a pair's effect on the result is tiny next to the luck of one game. Gold, towers, deaths, the lane's lead at 10 minutes and so
 on carry the same effect with less luck, and across thousands of pairs the games show how each stat's effect goes together with
 the effect on winning. Read that way, a game says two to five times as much about a pair as its result does. The older tables
-(soloq_pairs.py, soloq_themes.py) use results only. Gains on pro games: design_notes.md.
+(soloq_pairs.py, soloq_themes.py) use results only. Gains on pro games: README.md.
 
 Steps, for the SoloQ games before a cut:
 1. Every stat, blue minus red: 19 of the team, 16 of each lane. Take out what the champions do by themselves, per role, lasting and

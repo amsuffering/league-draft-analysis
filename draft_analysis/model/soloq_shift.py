@@ -3,7 +3,7 @@
 Why: pro results tell a champion's strength only slowly (the ratings look back over 40 patches), and what they miss are shifts that come
 and go within weeks. SoloQ sees those early, but only at the top of the ladder: how a champion does in lobbies below about Master says
 nothing about pro play, however many games there are, and neither does its usual strength in SoloQ. A shift in the top lobbies carries
-over, and counts for more in pro games than in SoloQ. Gains and checks: design_notes.md and draft_hunt/log.md, rows 156 to 167.
+over, and counts for more in pro games than in SoloQ. Gains and checks: README.md and draft_hunt/log.md, rows 156 to 167.
 
 Steps, for the SoloQ games before a cut:
 1. Every game is read as the average of four numbers, blue minus red: result, gold, towers, kills. They say more than the result alone.

@@ -113,7 +113,7 @@ def test_margins_learn_from_2018_to_2023_only(games):
 
 def test_gains_over_the_current_model(games):
     """April 2024 to June 2025, the months the settings were chosen on. The confirmation on July to December 2025 (+0.0067 without
-    and +0.0082 with the series so far, stricter settings) is in design_notes.md and isn't recomputed."""
+    and +0.0082 with the series so far, stricter settings) is in README.md and isn't recomputed."""
     if not SOLOQ.exists():
         pytest.skip("SoloQ games not built")
     pairs = f"_s0.12_r40.0_pr1n{pq.ParquetFile(SOLOQ).metadata.num_rows}"

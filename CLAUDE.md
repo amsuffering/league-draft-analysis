@@ -6,7 +6,7 @@ Where things are written down:
 - **How it works and why:** module docstrings, with usage and run time. Packages follow the pipeline: `data/`, `ratings/`, `model/`, `engine/` (the tool), `app/` (its web page: `app.server`), `analysis/` (diagnostics). Run modules from the project root as `.venv/bin/python -m draft_analysis.<package>.<module>`.
 - **Data rules, results to beat, solver exactness:** `tests/`. Run `timeout 120 .venv/bin/python -m pytest -q tests` after touching ingest, the draft order, the model or the engine.
 - **Thresholds:** a comment at the constant: where the number comes from and when to look at it again.
-- **What was tried and decided:** `design_notes.md`. Check it before trying a model change, and add a row for each result.
+- **What was tried and decided:** [Everything I tried](README.md#everything-i-tried). Check it before trying a model change, and add a row for each result.
 
 Put new knowledge in the first of these that fits: a test, a comment at the constant, a docstring, then a row in the notes. This file is only for what none of them can hold.
 

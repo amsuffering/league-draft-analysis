@@ -1,3 +1,6 @@
+> An AI agent wrote this log while testing ways to predict results with the actual players. See the [short version](../README.md#results).
+> The experimental scripts referenced in this work are on local branches outside this GitHub repo.
+
 # Log of the log loss hunt (branch t3/find-log-loss-improvement)
 
 Search games: January 2024 to June 2025, weekly refits, ratings rescaled on earlier months (`draft_model.rescale_ratings`), so scores start in
@@ -62,6 +65,9 @@ Same-series information (later games of a series only; the earlier games are ove
 | 36 | **C2 = C1 + same-series stage** | **+0.01071 [+0.00802, +0.01347]** | same-series information: +0.00285 [+0.00153, +0.00416] over C1, later games +0.00597 |
 
 Stopped before a result: B with each game's rating shrunk by its own uncertainty (`unc.py`, over 14 minutes).
+
+| # | setting | gain over the current model | notes |
+|---|---|---|---|
 | 37 | B, rookie spread 1.2 (now 1.8) | +0.00532 [+0.00349, +0.00718] | flat |
 | 38 | B, extra drift in the first 6 months of a career, sd 0.4 | +0.00553 [+0.00387, +0.00721] | flat |
 | 39 | B, extra drift over the winter break, sd 0.4 | +0.00553 [+0.00385, +0.00726] | flat |
@@ -74,6 +80,9 @@ stage), lane stats scaled with later games, inactive theme tables, bootstrap gro
 each: amateur newcomers in Japan's 2025 open events (won 39%, the current model expected 47%). Not a leak (their career counts use only earlier games), but unusual, so the
 rule requires the gain without them: B +0.00426 [+0.00276, +0.00583], C1 +0.00556 [+0.00344, +0.00779], C2 +0.00854 [+0.00598, +0.01122]. Left as is: 8 games start while a
 game of the week before is still running (both models see its result). Whole-week resampling and leaving out the three best leagues don't change the conclusion.
+
+| # | setting | gain over the current model | notes |
+|---|---|---|---|
 | 43 | control: career and champion counts swapped between games of the same month | +0.00331 [+0.00192, +0.00473] | what margins give alone (row 2): shuffled counts add nothing |
 | 44 | B, champion spread 0.09 | +0.00578 [+0.00413, +0.00741] | +0.0002 over B, draft slope 1.01 ± 0.08 instead of 0.85. Found after the rule was committed, so not in C1 or C2 |
 | 45 | B, win weight 0.7 | +0.00561 [+0.00384, +0.00734] | flat |
@@ -173,6 +182,9 @@ Same size in 2022-23 and in the search months. A real signal, worth almost nothi
 
 Lane leads per unit of predicted skill gap, out of sample over 2018-2023: 0.91 ± 0.01 of the fit's own slope, so the slope isn't wrong as a measurement. Doubling it helps because it halves
 the gaps between teammates and pins them down harder. A choice made on the search months, so it needs its own check.
+
+| # | setting | gain over the current model | notes |
+|---|---|---|---|
 | 86 | lane slope x 2, lane weight 0.5 | +0.00800 [+0.00591, +0.00998] | flat |
 | 87 | lane slope x 2, lane style sd 0.5 | +0.00754 | |
 | 88 | lane slope x 2, champion spread 0.09 | +0.00797 [+0.00588, +0.00996] | draft slope 1.05 |

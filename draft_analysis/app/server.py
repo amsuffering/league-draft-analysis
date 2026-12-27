@@ -10,7 +10,7 @@ every answer is kept, so stepping back is instant.
 - Drafting by hand uses the fit on all games and the latest patch, like `search recommend`.
 - The first six picks are shown as options in no order, only those close to the best (search.CLOSE), with where each leads and
   how much it depends on the enemy's next picks (Scorer.swing) instead of how much better it is. They're
-  mostly a choice of style, and the tool's lead there didn't predict Arvind's answers in a blind review (design_notes.md).
+  mostly a choice of style, and the tool's lead there didn't predict Arvind's answers in a blind review (README.md).
 - Portraits and classes come from Riot's Data Dragon, downloaded once per game version to data/ddragon/. It has no role
   data, so a champion's roles are the ones the scorer lets it play (Scorer.eligible), from pro games.
 

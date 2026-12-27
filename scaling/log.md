@@ -1,3 +1,6 @@
+> An AI agent wrote this log while testing whether champions getting stronger in longer games helps predict winners. See the [short version](../README.md#results).
+> The experimental scripts referenced in this work are on local branches outside this GitHub repo.
+
 # Champion scaling: log (branch t3/champion-scaling-measure-and-test)
 
 Scaling: how a champion's strength changes with game time. ± is one standard error, "points" are win% points, log loss as in design_notes.md.

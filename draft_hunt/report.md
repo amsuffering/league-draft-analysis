@@ -1,3 +1,6 @@
+> An AI agent wrote this report while looking for better ways to score drafts. See the [short version](../README.md#results). The [2026 test](test2026_result.txt) described below as pending has since run once. Both versions passed.
+> The experimental scripts referenced in this work are on local branches outside this GitHub repo.
+
 # Draft hunt: final report (December 26, 2026)
 
 **The draft score went from 0.0066 to 0.0091 (x1.38) for forecasts and to 0.0083 (x1.26) for the draft tool. The target, x10, wasn't reached.** These numbers come from April 2024 to December 2025, months that were looked at many times. The 2026 test is frozen and hasn't been run.
@@ -28,7 +31,7 @@ What's missing is mostly how strong each champion is right now: about 2 points o
 
 **1. Frozen version: commit `7cd109e` (`7cd109e50bf17ce2ef4269bd5b6b7ac87bc68088`)** (package code from `57383e2`). Later commits only touch notes and experiments: `git diff 7cd109e HEAD -- draft_analysis tests draft_hunt/test2026.py draft_hunt/series_all.py` is empty. From the root of this worktree, once:
 
-    timeout 7000 /home/arvind/projects/league_draft_analysis/.venv/bin/python -u draft_hunt/test2026.py run
+    timeout 7000 .venv/bin/python -u draft_hunt/test2026.py run
 
 - **Time:** never measured. The rehearsal (`dry`) took 15 minutes, and two of its fits are saved and get reused, so I expect 10 to 20 minutes. The script's own text says 40.
 - **Scores** only games from 2026-01-01 to before `TEST_END` (2026-10-31): 9,832 games, the last on October 30. The 119 later games are in the same file and get loaded, but nothing is scored on them, and no forecast learns from their results. One small exception that was there before: lane stats are scaled by their spread over all years, for all three terms alike.

@@ -1,3 +1,6 @@
+> An AI agent wrote these rules before testing the new team forecasts on later games. See the [short version](../README.md#results).
+> The experimental scripts referenced in this work are on local branches outside this GitHub repo.
+
 # Confirmation, written before any score on July to December 2025
 
 **Games:** all pro games from 2025-07-01 to 2025-12-31 in the data. Weekly refits for both models, plus one at each new month's theme table.

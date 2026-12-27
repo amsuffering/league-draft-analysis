@@ -1,8 +1,10 @@
 # League Draft Analysis
 
-*December 23, 2026 · Pro games through November 21 · Patch 16.23*
+> **This walkthrough uses the December 23, 2026 model.** Its examples predate the changes on December 25 and 26. The original calculations below use lane matchups and bottom-lane duos. The [replay commands](#running-the-example) use the later themes version, which gives different picks and percentages. See the [README](README.md#results) for the December 26 results.
 
-On October 30 at Worlds, Top Esports (TES) faced Bilibili Gaming (BLG) on patch 16.20. The same ten champions give two different answers depending on what we want to know.
+*Original data through November 21, 2026 · Patch 16.23*
+
+On October 30, 2026 at Worlds, Top Esports (TES) faced Bilibili Gaming (BLG) on patch 16.20. The same ten champions give two different answers depending on what we want to know.
 
 | Question | TES win probability |
 | --- | ---: |
@@ -159,7 +161,7 @@ For the Worlds replay, the October 1 fit used games through patch 16.18 to forec
 
 A typical opposing champion pair has only four pro games in the data. The project also has 2.9 million ranked games at Platinum and above from Korea, EU West and North America. A separate logistic regression uses them to estimate **interactions**, the extra contribution of playing two champions together or against each other after accounting for their individual strengths.
 
-The current model includes one counter per opposing pair **in the same role** and one bot–support duo per team. Sylas top into Malphite top gets a specific term. Sylas jungle into Malphite top gets none. A flex pick can therefore change which interactions the scorer sees.
+The December 23 model included one counter per opposing pair **in the same role** and one bot–support duo per team. Sylas top into Malphite top gets a specific term. Sylas jungle into Malphite top gets none. A flex pick can therefore change which interactions the scorer sees.
 
 ### Where the Tristana–Kalista number comes from
 
@@ -240,7 +242,7 @@ All three lines end with Tristana bot against Kalista. Only the TES jungler chan
 
 | Phase | Search | How to read the result |
 | --- | --- | --- |
-| First bans and first six picks | Tries 20 candidates and up to 12 choices for the next turn. | Rough. Ignore small gaps. |
+| First bans and first six picks | Now tries every available champion and up to 12 replies. | Rough. Ignore small gaps. |
 | Second bans | Searches to the end using about 40 champions. | Widening the pool changed the score by 0.06 percentage points on average over 40 positions. |
 | Last four picks | Solves for the best replies over all legal champions and eligible roles. | Exact under the model's assumptions. |
 
@@ -368,20 +370,30 @@ An earlier check used champion strengths alone. In 5,281 games in 2026, the team
 
 Pick and ban rates added little once the model knew team strength. Accounting for pick order barely moved the ratings, even for champions often picked blind.
 
-Using SoloQ to estimate a champion's individual strength across patches improved log loss by 0.00019 on 9,524 pro games in 2025. The 95% interval ran from −0.00006 to +0.00044, below the 0.0005 minimum set in advance. The project kept individual champion ratings based on pro games. The [design notes](design_notes.md) record the other experiments and their results.
+Using SoloQ to estimate a champion's individual strength across patches improved log loss by 0.00019 on 9,524 pro games in 2025. The 95% interval ran from −0.00006 to +0.00044, below the 0.0005 minimum set in advance. The project kept individual champion ratings based on pro games. The [experiment notes](README.md#everything-i-tried) record the other experiments and their results.
 
 ## Running the example
 
-From the project root, replay the Worlds draft one decision at a time.
+With the [data](README.md#running-it) and the original game ordering, run these from the project root. `DRAFT_PAIRS=themes` selects the version just before December 26. It includes interactions across lanes and the December 25 team ratings. It does not restore the December 23 model used in the calculations above.
+
+Here are the last five decisions from the replay with themes. Each percentage belongs to the team making the move.
+
+| Turn | Actual move | Best move under the model |
+| --- | --- | --- |
+| BLG last ban | Xin Zhao, 43.8% | Tristana, 47.5% |
+| TES fourth pick | Pantheon, 45.8% | Poppy or Tristana, 56.2% |
+| BLG fourth pick | Yone, 44.5% | Dr. Mundo or Xerath, 54.2% |
+| BLG fifth pick | Maokai, 34.9% | Ornn, 44.5% |
+| TES fifth pick | Tristana, 65.1% | Tristana, 65.1% |
 
 ```bash
-.venv/bin/python -m draft_analysis.engine.search example -n 100297
+DRAFT_PAIRS=themes .venv/bin/python -m draft_analysis.engine.search example -n 100297
 ```
 
 To compare TES's fourth picks directly, enter each team's picks and bans in its own order. The cutoff keeps the same training games as the replay. Include the champions locked out by games 1 and 2 so the search has the same choices.
 
 ```bash
-.venv/bin/python -m draft_analysis.engine.search recommend \
+DRAFT_PAIRS=themes .venv/bin/python -m draft_analysis.engine.search recommend \
     --first-pick red --patch 16.20 --cut 2026-10-01 \
     --blue-bans "Olaf,Cassiopeia,Lee Sin,Ahri,Sylas" \
     --red-bans "Akali,Rumble,Nocturne,Yunara,Xin Zhao" \
@@ -391,7 +403,7 @@ To compare TES's fourth picks directly, enter each team's picks and bans in its 
 LeBlanc,Locke,Lucian,Milio,Nautilus,Orianna,Qiyana,Seraphine,Vi,Viktor,Wukong"
 ```
 
-Nidalee and Tristana should tie at **54.616%**. The `then` column shows BLG's two replies and TES's last pick. The `strength` column is the champion rating before rescaling. The `win%` column scores the complete line after rescaling and adding the matchups.
+Poppy and Tristana tie at **56.239%**. TES can still wait for Tristana. This time BLG's best reply to either pick is Dr. Mundo and Xerath, and TES takes the other champion last. The `then` column shows BLG's two replies and TES's last pick. The `strength` column is the champion rating before rescaling. The `win%` column scores the complete line after rescaling and adding the matchups.
 
 ### Where to check the calculations
 
@@ -400,7 +412,7 @@ Nidalee and Tristana should tie at **54.616%**. The `then` column shows BLG's tw
 | Which games have a complete pick order? | [Data checks](tests/test_rules.py) count the ten pick slots separately from final roles. |
 | How are skill and champion ratings estimated? | [Joint ratings](draft_analysis/ratings/joint_ratings.py) builds the win equation and the penalties for skill and rating changes. |
 | Where does the 0.1363 come from? | [SoloQ pairs](draft_analysis/model/soloq_pairs.py) fits the matchup. The October table stores Kalista against Tristana, so the sign flips for TES. |
-| How does the tool get 58.8%? | [Strength table](draft_analysis/engine/strength_table.py) forecasts ratings. [Scorer](draft_analysis/engine/scorer.py) adjusts them and adds the pair terms. |
+| How did the December 23 model get 58.8%? | [Strength table](draft_analysis/engine/strength_table.py) forecasts ratings. [Scorer](draft_analysis/engine/scorer.py) adjusts them and adds the pair terms. |
 | Why do positive and negative ratings get different weights? | [Next-patch check](draft_analysis/analysis/next_patch.py) compares the table's predictions with later games. |
 | Why do two moves tie? | [Endgame search](draft_analysis/engine/endgame.py) finds the best remaining picks and assigns roles. |
 | How are the prediction results checked? | [Results tests](tests/test_results.py) recompute log loss and the paired comparisons when the saved predictions are present. |

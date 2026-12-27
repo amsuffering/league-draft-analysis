@@ -10,7 +10,7 @@ joint fit (joint_ratings.py) also gets one number per game, the margin: the mix 
   that game ended with. The forecast never saw the game, so a stat gets weight only for what it says about the teams.
 - Champions get terms of their own here (one per champion, role and year): farm-heavy or bloody champions change how a win looks
   without making it likelier. Letting the margin teach champion strength made predictions worse: the draft part doubled the
-  farm-heavy champions (design_notes.md).
+  farm-heavy champions (README.md).
 - Leagues without 15-minute stats (LPL) still have the final ones, so each game uses the richest set of stats it has.
 
 The win counts fully next to it, so a game is used twice and the ratings come out too large: about 0.7 of a difference shows up in

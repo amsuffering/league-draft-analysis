@@ -1,3 +1,6 @@
+> An AI agent wrote this experiment log while trying to improve the draft score. See the [short version](../README.md#results).
+> The experimental scripts referenced in this work are on local branches outside this GitHub repo.
+
 # Log of the 10x draft hunt (branch t3/improve-draft-analysis)
 
 **Afterwards, by the parent thread:** the 2026 test was run once on December 26, and A and B pass (`test2026_result.txt`, design_notes.md). The scripts named here are on the branch.
