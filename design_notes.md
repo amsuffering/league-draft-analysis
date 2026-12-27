@@ -112,6 +112,16 @@ The steps, on April 2024 to December 2025:
 - **2025 alone**, the only year with SoloQ data: current term 0.0046, B 0.0072, A 0.0079 (without the shifts 0.0065 and 0.0074).
 - **Traps:** after a loss teams pick harder champions, so comparing neighbouring games of a series overstates some terms. `score.py`'s same-series check misses series that overlap with other games (951 of 3,446 pairs; `draft_hunt/series_all.py` has all). GPU sums need `torch.use_deterministic_algorithms`.
 
+## Champion scaling (December 2026, `scaling/`, scripts on branch `t3/champion-scaling-measure-and-test`, not in the package)
+
+Arvind asked whether the model considers when a champion is strong. Every setting is in `scaling/log.md`, the list in `scaling/champion_scaling.csv`.
+
+| question | result | verdict |
+|---|---|---|
+| Can scaling be measured? (win rate in SoloQ games of 35+ minutes minus games under 25, minus what an equally strong champion would show) | Yes: random halves agree 0.98, servers 0.97 to 0.99, half-years 0.80 to 0.98 (noise taken out). Without the last step every strong champion looks early, because plain strength shows x1.45 in short games and x0.45 in long ones | a lasting fact about a champion |
+| Does it improve the win%? (over B, 2024–25 / 2025 alone) | Sum at pro lengths +0.00001 / +0.00002, how long this draft plays −0.00002 / −0.00003, how long games are now 0.00000 / +0.00001, all three +0.00002 [−0.00008, +0.00012] / +0.00003 [−0.00014, +0.00019]. All-early, all-late or mixed teams: nothing in SoloQ either (5 versions, \|z\| under 1.4) | no. Short and long games cancel out, and nobody knows the length beforehand (known, it would be worth 0.0022) |
+| Is it true in pro games? | Yes: size x0.99 ± 0.17 of SoloQ's in 2025 by the version registered beforehand; x1.51 ± 0.22 (2018–24: x0.50 to x0.97, shuffled champions 0.00 ± 0.21) counted from the average pro game, a choice made after seeing the first. A separate crude check (plain win rates, SoloQ before July 2025, 1,409 lopsided pro games of July to December 2025): the later side won 43.0% ± 2.8 of games under 28 minutes and 59.1% ± 3.0 of those over 36. Games past 30 minutes, the quarter with the most scaling: promised 3.7 points, got 4.7 [2.2, 7.3] | can be shown as information: "if the game goes past 30 / 35 minutes", "if it ends before 28". Not "at 20 minutes" (every game gets there), and 40+ is thin |
+
 ## Draft tool
 
 | question | result | verdict |
