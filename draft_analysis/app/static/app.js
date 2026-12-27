@@ -577,7 +577,7 @@ function renderResults() {
         <span class="quality ${rough?'rough':''}">${cap(r.quality)}</span>
         <button data-do="lineup" class="quiet">Lineup ${icon('next',15)}</button>
       </div>
-      <p class="caption">${rough?'Unranked · Estimates only. ':''}${r.kind==='ban'?cap(opposite(r.side))+'’s denied value':'Value'} in win% points.${hiddenNote(hidden)}</p>
+      <p class="caption">${rough?'Unranked · Estimates only. ':''}${r.kind==='ban'?cap(opposite(r.side))+'’s denied value':'Value'} in win% points.${r.kind==='pick'&&r.quality==='exact'?' The chances count how unsure the ratings and matchups are, not what the model misses.':''}${hiddenNote(hidden)}</p>
       ${headings('Champion',cap(r.side)+' win%')}
       <div class="table">${suggestionRows(r,rough,shown) || nothing}</div>`;
   }
@@ -801,6 +801,7 @@ async function boot() {
     for (const cls of classes) $('#classes').add(new Option(cls,cls));
     $('#boot').hidden = true;
     $('main').hidden = false;
+    if (catalog.demo != null) return loadGame(catalog.demo);  // demo.py: one saved draft
     setDraft(own);
     filterGrid();
   } catch (e) {
