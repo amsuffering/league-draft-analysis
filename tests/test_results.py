@@ -74,7 +74,7 @@ def month_drafts(games, sc):
     return rows, ids("blue"), ids("red")
 
 
-@pytest.mark.parametrize("pairs", [False, True])
+@pytest.mark.parametrize("pairs", [False, "themes", "stats"])
 def test_tool_scores_drafts_like_the_model(games, pairs):
     """Raw table (+ pairs and themes) = the fitted model's draft part + side, on games after the fit. The off-role part is left
     out: the table takes role shares at the cut, the model at each game's day (`endgame validate` reports that gap)."""

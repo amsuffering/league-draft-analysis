@@ -320,26 +320,28 @@ _POOL = {}
 def _walk_chunk(cuts):
     with threadpool_limits(1):  # 8 processes x many BLAS threads made it 10x slower
         model = Model(_POOL["idx"], _POOL["lanes"], _POOL["coef"], **_POOL["kwargs"])
+        after = _POOL["after"]() if _POOL["after"] else None
         out = []
         for a, b in zip(cuts[:-1], cuts[1:]):
             model.fit(a)
             rows = np.arange(a, b)
-            out.append((rows, model.predict(rows), model.predict_draft(rows), np.full(b - a, model.side)))
+            out.append((rows, model.predict(rows), model.predict_draft(rows), np.full(b - a, model.side), *([after(model, a, rows)] if after else [])))
         return out
 
 
-def walk_forward_diffs(idx, lanes=None, coef=None, start=WARMUP_END, end=None, freq="D", procs=8, **kwargs):
+def walk_forward_diffs(idx, lanes=None, coef=None, start=WARMUP_END, end=None, freq="D", procs=8, after=None, **kwargs):
     """For every game from `start` (to `end`) on, from a fit on all games of earlier days (or weeks, freq="W"):
-    rating difference, draft difference (0 without champion terms) and the fitted side term."""
+    rating difference, draft difference (0 without champion terms) and the fitted side term. after() makes a function
+    (model, number of games it was fit on, rows to forecast) that adds a fourth value, from a second look after each fit (how_won.py)."""
     assert (np.diff(idx.date) >= np.timedelta64(0)).all(), "games must be sorted by date: fit(n) trains on the first n games"
     dates = pd.Series(idx.date)
     period = dates[(dates >= start) & (dates < (end or "2100"))].dt.to_period(freq)
     cuts = list(period.index[(period != period.shift()).to_numpy()]) + [period.index[-1] + 1]
     bounds = np.linspace(0, len(cuts) - 1, procs + 1).round().astype(int)
-    _POOL.update(idx=idx, lanes=lanes, coef=coef, kwargs=kwargs)
+    _POOL.update(idx=idx, lanes=lanes, coef=coef, kwargs=kwargs, after=after)
     with get_context("fork").Pool(procs) as pool:
         chunks = pool.map(_walk_chunk, [cuts[bounds[i]:bounds[i + 1] + 1] for i in range(procs)])
-    out = np.full((3, len(dates)), np.nan)
+    out = np.full((4 if after else 3, len(dates)), np.nan)
     for rows, *vals in (x for chunk in chunks for x in chunk):
         out[:, rows] = vals
     return out

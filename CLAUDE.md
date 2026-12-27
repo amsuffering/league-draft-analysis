@@ -19,7 +19,9 @@ Put new knowledge in the first of these that fits: a test, a comment at the cons
 
 ## Status
 
-- **Bar to beat: 2026 walk-forward log loss 0.5893** (`tests/test_results.py`): `draft_model test --sigma 0.12 --revert 40 --pairs 1` gives 0.5903, and the first version of the themes (`model/soloq_themes.py`, `soft=True`) is added on top. The tool uses a newer version of the themes, which only the reserved games can test, and learns team strength from how games were won and player experience too (`ratings/margins.py`, `ratings/experience.py`): don't score it on 2026. With real teams, `model/forecast.py` predicts games better still (0.0067 on July to December 2025, not scored on 2026).
+- **Bar to beat: draft score 0.0115 on January to October 2026** (how much the draft lowers log loss with the team ratings held fixed; `draft_hunt/test2026_result.txt`), for what the tool can search: SoloQ pairs from the final stats (`model/soloq_stats.py`), ratings from how games were won (`model/how_won.py`), SoloQ's latest shifts (`model/soloq_shift.py`). With pros' choices and play styles, for forecasts only (`model/choices.py`), 0.0117. The tool's default is still the older term (0.0082); `DRAFT_PAIRS=stats` switches it. `tests/test_results.py` still holds the older model's log losses. **2026 up to `baseline.TEST_END` is used up:** the next change needs newer games to be tested.
+- With real teams, `model/forecast.py` predicts games better still (0.0067 on July to December 2025).
+- `DRAFT_PAIRS=stats` and `choices.py` need SoloQ's final stats (`data/soloq_stats/`) for exactly the games in `soloq_games.parquet`. After a new pull, extract them on the server and run `soloq_stats build` (`draft_hunt/server/`).
 - The draft tool works for every phase: endgame exact (`endgame recommend`), phase-2 bans near-exact, first bans and picks rough (`search recommend`).
 - No next modeling step is agreed. Ideas for later: patch-to-patch strength tracking, patch-note priors, series-level fearless planning.
 

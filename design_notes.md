@@ -70,6 +70,47 @@ Search on January 2024 to June 2025, then one run on July to December 2025 with 
 - Tried, no gain: organisation, exact five, a player's own champions, blue side over time, series effect, margin given the win, more or less drift, slope per league, full-game stats per player (the shuffled control gains as much), champions allowed to jump when changed.
 - Leak in both models, not fixed because `data/leagues.py` is on the server: `home_leagues` picks a team's home league from the whole calendar year, later games included. 2,155 of 32,892 team-games change with the leak-free version (`score_hunt/homes.py` on the branch).
 
+## Draft hunt (2026-12-25, experiment scripts on branch `t3/improve-draft-analysis`)
+
+The question was how much the draft part can gain with the team ratings held fixed (`data/draft_hunt/score.py`, 16,744 games, April 2024 to December 2025). Every setting is in `draft_hunt/log.md`. **All of these months were looked at many times, so the last versions were frozen and scored once on January to October 2026 (`draft_hunt/test2026_result.txt`, 9,832 games). Both pass:**
+
+| | draft score 2026 | gain [95%, by series] | edges of 10–20 points: promised, delivered |
+|---|---|---|---|
+| current term | 0.0082 | | 10.7, 8.7 |
+| B, for the tool | 0.0115 (x1.39) | +0.0032 [+0.0018, +0.0047] | 10.7, 11.9 |
+| A, for forecasts | 0.0117 (x1.43) | +0.0035 [+0.0020, +0.0051] | 10.9, 11.9 |
+
+Attacked afterwards, on 2026 too, without changing anything:
+- **Not a leak:** with all results, stats and drafts from July 2026 on scrambled, the forecasts of June stay the same. **Not team strength:** what the new terms add doesn't go with the team rating (correlation 0.02), and what they add in the other games between the same two teams that day says little about this one (B x0.23 ± 0.22, its own draft x1.18 ± 0.18). **Not one lucky patch or league:** intervals by patch, week, league and team exclude 0 too, 9 of 10 months gain.
+- **What brings it (B):** SoloQ pairs +0.0019, ratings from how games were won +0.0007, shifts +0.0007. Only the shifts use players' ranks, which are those of late 2026, so that part may be a bit flattered.
+- **Mostly from smaller leagues.** 2026: +0.0050 there, +0.0002 ± 0.0025 in the top regions and international events (3,453 games), where the new part delivers x0.50 ± 0.28 of its size against x1.71 ± 0.21. In 2024-25 the top regions did gain (+0.0015 [0.0000, +0.0030]). Perhaps smaller leagues play more like SoloQ. A weight per kind of league is an idea for the next test set.
+
+The steps, on April 2024 to December 2025:
+
+| step | draft score | verdict |
+|---|---|---|
+| Current term (ratings, SoloQ lanes and duos, themes, off-role) | 0.0066 | |
+| **B: every pair of the draft from SoloQ's final stats** (`model/soloq_stats.py`) instead of lanes, duos and themes, **and ratings that also see how games were won** (`model/how_won.py`) | 0.0079, +0.0013 [+0.0006, +0.0021] | built |
+| B + what pros' choices say about a champion (`model/choices.py`) | 0.0084, +0.0018 [+0.0010, +0.0027] | built |
+| **A: that + play styles and what changed in a champion's stats lately** (`model/styles.py`) | 0.0088, +0.0022 [+0.0013, +0.0031] | built, for forecasts only. Whether choices or styles should move a recommendation is Arvind's decision |
+| **B + SoloQ's latest shifts** (`model/soloq_shift.py`): how a champion did in the top lobbies of the last four weeks against its usual results | 0.0083, +0.0017 [+0.0010, +0.0026] | built, also in the tool's strengths with `DRAFT_PAIRS=stats` (off by default). **Passed 2026** |
+| **A + SoloQ's latest shifts** | **0.0091, +0.0025 [+0.0016, +0.0034]** | built, for forecasts only. **Passed 2026** |
+| A + pro pairs, settledness (`draft_hunt/r78.py`) | 0.0094, +0.0028 [+0.0018, +0.0037] | not built: pro pairs add nothing where SoloQ data exists (2025: 0) |
+| That + rank slope, games that look like pro games (`draft_hunt/r118.py`) | 0.0095 | not built: 0.0002, and in 2024 the slopes know later SoloQ games |
+| Average of A's older version and the experiments' own ratings, with styles | 0.0098 | best measured, checked less, not built |
+
+- **Final stats make SoloQ pairs worth it.** With wins alone a duo needs thousands of games. Gold, towers and kills say the same with less luck. A network that reads whole drafts found nothing beyond pairs on 674,000 SoloQ games, and nor did trios.
+- **Pro matchups last.** SoloQ's pair values of 2025 count x0.73 ± 0.05 on pro games of 2018–23.
+- **Counting a win's size as champion strength failed before** (above) because lasting style (farming, fighting) looks like strength. What works is knowing how much a lasting and a fading effect on gold says about winning: correlation 0.60 and 0.94.
+- **Choices:** champions that the same few players keep coming back to do worse than their results say, champions many players just picked up do better.
+- **Skill:** champions that win more at higher ranks in SoloQ (Qiyana, Nidalee, Alistar) beat their pro ratings, easy ones (Amumu, Warwick, Garen) fall short, every year since 2018. Worth 0.0002, not built.
+- **What's left** is mostly how strong a champion is right now: ratings miss it by 0.08 logits (sd) per pick, because there are too few pro games. SoloQ strength, patch notes, and 40 stats say almost nothing more about it. The ratings have the right size for every role, amount of data and trend.
+- **SoloQ's shifts carry over, its levels don't.** What a champion wins in SoloQ says nothing about pro play (x0.14 ± 0.21). What has just changed in the top lobbies counts x3.2 ± 0.8 in pro games of 2025, and among pro games with the same result it predicts the gold lead at 15 minutes. A month old it's worth nothing. Weak spots: only 2025 as evidence, and players' ranks are those of late 2026 (without them x1.9 ± 0.7). Reading all lobbies with a part that grows with rank, sharing between champions with alike items, and learning the pro ratings net of the shifts are all better in SoloQ or in theory and worth 0.0001 in pro games. Twice as many top lobbies would add 0.0001 to 0.0002.
+- **Where it ended (December 26):** x1.38 for forecasts, x1.26 for the tool, not x10. Champions and pairs known exactly would be worth about 0.018 to 0.025, a guess from how the misses of two games go together, so x10 (0.066) looks out of reach for a sum over champions and pairs. The strength that's missing in a given week is ordinary uncertainty from few games: no outside source found it. Daily refits instead of weekly ones add 0.0002 to the draft part.
+- **`SCALE` may be a mistake.** Ratings above average deliver as much as those below in 60,510 games of 2018–23 (x0.92 ± 0.07 and x0.92 ± 0.06). The shortfall `SCALE` corrects shows in 2025 only (x0.19 ± 0.19), and in 2026 by the earlier look. Either something changed with fearless draft, or it's luck. Not changed.
+- **2025 alone**, the only year with SoloQ data: current term 0.0046, B 0.0072, A 0.0079 (without the shifts 0.0065 and 0.0074).
+- **Traps:** after a loss teams pick harder champions, so comparing neighbouring games of a series overstates some terms. `score.py`'s same-series check misses series that overlap with other games (951 of 3,446 pairs; `draft_hunt/series_all.py` has all). GPU sums need `torch.use_deterministic_algorithms`.
+
 ## Draft tool
 
 | question | result | verdict |

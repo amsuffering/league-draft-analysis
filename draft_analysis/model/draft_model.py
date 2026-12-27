@@ -13,6 +13,7 @@ Usage:
     python -m draft_analysis.model.draft_model champions --sigma 0.2 --revert 40     # strongest/weakest per role now
     python -m draft_analysis.model.draft_model tune --sigma 0.12 --revert 40 --pairs 0 1   # with SoloQ lane counters and duos
     python -m draft_analysis.model.draft_model tune --sigma 0.12 --revert 40 --pairs 1 --margins 0 1   # with how games were won and player experience
+    python -m draft_analysis.model.draft_model tune --sigma 0.12 --revert 40 --offrole 90 --pairs 1 2 --margins 1   # all pairs, from SoloQ's final stats
 Walk-forward outputs are cached in data/walk_forward/<data version>/ (a full daily run takes ~8+ minutes).
 Run time: ~1 min per tuning setting.
 """
@@ -25,9 +26,11 @@ import pandas as pd
 import pyarrow.parquet as pq
 
 from draft_analysis.ratings.baseline import TEST_START, WARMUP_END, features, in_test, log_loss, scores, walk_forward
+from draft_analysis.model.how_won import HowWon
 from draft_analysis.model.champions import SOLOQ_GROUPS, ChampionStates, counterpick_order, matchup_pairs, pick_lateness, presence, role_share, soloq_strength, synergy_pairs
 from draft_analysis.data.ingest import ROLES
 from draft_analysis.model.soloq_pairs import SOLOQ, soloq_pairs
+from draft_analysis.model.soloq_stats import stat_pairs
 from draft_analysis.ratings.experience import experience_terms
 from draft_analysis.ratings.joint_ratings import Games, Model, lane_coefficients, lane_matchups, walk_forward_diffs
 from draft_analysis.ratings.margins import LEARN, champion_styles, margins as learn_margins
@@ -80,6 +83,7 @@ def model_kwargs(ctx, sigma, revert, half_life=0, lane_sd=0, cross_sd=0, jump=No
     soloq: 0 = off; else SoloQ strength per tier group (champions.soloq_strength, shrunk with this many pseudo-games),
     one learned weight per group (prior sd 1). The champion-patch chains then hold the pro-specific part.
     pairs: 1 = lane counters + bot-sup duos learned from SoloQ (soloq_pairs.py), one learned weight (prior sd 1).
+    2 = every pair of the draft, learned from SoloQ's final stats (soloq_stats.py), one learned weight.
     margins: 1 = also learn team strength from how games were won and how experienced the players are (team_evidence)."""
     games, cs = ctx[0], ctx[4 if jump is None else 5]
     kw = dict(cs=cs, sigma_draft=sigma, draft_revert=revert, draft_jump=jump or 0.0) if sigma else {}
@@ -101,22 +105,28 @@ def model_kwargs(ctx, sigma, revert, half_life=0, lane_sd=0, cross_sd=0, jump=No
     if soloq:
         kw["extra"].append((soloq_strength(games, ctx[6], soloq), 1.0))
     if pairs:
-        kw["extra"].append((soloq_pairs(games).sum(1, keepdims=True), 1.0))
+        kw["extra"].append((stat_pairs(games)[:, None] if pairs == 2 else soloq_pairs(games).sum(1, keepdims=True), 1.0))
     return kw | team_evidence(ctx) if margins else kw
 
 
-def cached_walk(ctx, sigma, revert, half_life, freq, end=None, lane_sd=0, cross_sd=0, jump=None, soloq=0, syn_sd=0, syn_other_sd=0, offrole=0, order=0, late_sd=0, pairs=0, margins=0, start=WARMUP_END):
-    """(rating diff, draft diff, side) per game from a walk-forward run."""
+def around_teams(model, how_won, n, pair_columns=1):
+    """Fit the champions once more (how_won.py), around what a joint fit on the first n games says of teams, side and SoloQ pairs (its last draft columns)."""
+    return how_won.fit(n, model.predict(np.arange(n)) + model.side + model.X[:n, -pair_columns:] @ model.theta[-1 - pair_columns:-1])
+
+
+def cached_walk(ctx, sigma, revert, half_life, freq, end=None, lane_sd=0, cross_sd=0, jump=None, soloq=0, syn_sd=0, syn_other_sd=0, offrole=0, order=0, late_sd=0, pairs=0, margins=0, won=0, start=WARMUP_END):
+    """(rating diff, draft diff, side) per game from a walk-forward run. won=1 (needs pairs): and the champions' part by how games were won."""
     tag = "".join(f"_{k}{v}" for k, v in (("h", half_life), ("l", lane_sd), ("x", cross_sd), ("y", syn_sd), ("yo", syn_other_sd), ("o", offrole), ("co", order), ("lt", late_sd)) if v) + (f"_rw{jump}" if jump is not None else "")
     tag += f"_sq{soloq}n{len(ctx[6])}" if soloq else ""  # SoloQ data keeps growing: key on its size
     tag += f"_pr{pairs}n{pq.ParquetFile(SOLOQ).metadata.num_rows}" if pairs else ""
-    tag += "_mg1" if margins else ""
+    tag += ("_mg1" if margins else "") + ("_hw1" if won else "")
     path = CACHE / f"{freq}_{'' if start == WARMUP_END else start + '_'}{end or 'all'}_s{sigma}_r{revert}{tag}.npz"
     if path.exists():
         return np.load(path)["out"]
     idx, lanes, coef = ctx[1:4]
     t = time.time()
-    out = walk_forward_diffs(idx, lanes, coef, start=start, end=end, freq=freq, **model_kwargs(ctx, sigma, revert, half_life, lane_sd, cross_sd, jump, soloq, syn_sd, syn_other_sd, offrole, order, late_sd, pairs, margins))
+    second = lambda: (lambda how_won: lambda model, n, rows: around_teams(model, how_won, n).predict(rows))(HowWon(ctx[0], ctx[4]))
+    out = walk_forward_diffs(idx, lanes, coef, start=start, end=end, freq=freq, after=second if won else None, **model_kwargs(ctx, sigma, revert, half_life, lane_sd, cross_sd, jump, soloq, syn_sd, syn_other_sd, offrole, order, late_sd, pairs, margins))
     print(f"  walk-forward {path.stem}: {time.time() - t:.0f}s")
     CACHE.mkdir(parents=True, exist_ok=True)
     np.savez(path, out=out)
@@ -294,7 +304,7 @@ def main():
     parser.add_argument("--late-sd", type=float, nargs="+", default=[0], help="prior sd of per-champion-role pick-lateness weights, 0 = off")
     parser.add_argument("--jump", type=float, nargs="+", default=[None], help="use reworks; prior sd of the strength jump at gameplay updates")
     parser.add_argument("--soloq", type=float, nargs="+", default=[0], help="SoloQ strength features, shrunk with this many pseudo-games, 0 = off")
-    parser.add_argument("--pairs", type=int, nargs="+", default=[0], help="1 = lane counters and bot-sup duos learned from SoloQ")
+    parser.add_argument("--pairs", type=int, nargs="+", default=[0], help="learned from SoloQ: 1 = lane counters and bot-sup duos, 2 = all pairs, from the final stats")
     parser.add_argument("--margins", type=int, nargs="+", default=[0], help="tune: 1 = also learn team strength from how games were won and player experience")
     parser.add_argument("--bar", type=float, nargs=3, help="test: compare against this sigma, revert, half_life instead of ratings only")
     args = parser.parse_args()

@@ -1,0 +1,43 @@
+walks in /home/arvind/.t3/worktrees/league_draft_analysis/t3-9e6454a1-893ae2a4befb79fd/data/hunt2/test2026/5338f0808cf8
+current: 168s
+  walk-forward W_2026-10-31_s0.12_r40.0_o90.0_pr2n2949442_mg1_hw1: 252s
+
+2026: 9832 games, 2026-01-01 to 2026-10-30
+
+current: draft score +0.00823 (current +0.00823, x1.00), gain +0.00000 [+0.00000, +0.00000], 9832 games, draft sd 8.4 points
+  better teams: gain +0.00000 [+0.00000, +0.00000]
+  same series, 520 split pairs, current: size x0.61 ± 0.20 (1 = right, 0 = worthless), log loss gain +0.0055 ± 0.0097
+  same series, 520 split pairs, current: size x0.61 ± 0.20 (1 = right, 0 = worthless), log loss gain +0.0055 ± 0.0097
+  edges of 0-5 points: 4390 games, promised 1.9, delivered 2.2 [0.9, 3.6]
+  edges of 5-10 points: 3143 games, promised 5.9, delivered 5.6 [4.0, 7.2]
+  edges of 10-20 points: 2136 games, promised 10.7, delivered 8.7 [6.7, 10.6]
+  edges of 20- points: 163 games, promised 17.2, delivered 15.7 [9.0, 22.2]
+
+A: draft score +0.01174 (current +0.00823, x1.43), gain +0.00351 [+0.00202, +0.00509], 9832 games, draft sd 8.9 points
+  better teams: gain +0.00338 [+0.00187, +0.00497]
+  same series, 520 split pairs, current: size x0.61 ± 0.20 (1 = right, 0 = worthless), log loss gain +0.0055 ± 0.0097
+  same series, 520 split pairs, A: size x0.84 ± 0.20 (1 = right, 0 = worthless), log loss gain +0.0179 ± 0.0100
+  edges of 0-5 points: 4092 games, promised 2.0, delivered 1.5 [0.1, 2.9]
+  edges of 5-10 points: 3162 games, promised 5.9, delivered 5.5 [3.9, 7.1]
+  edges of 10-20 points: 2351 games, promised 10.9, delivered 11.9 [10.2, 13.6]
+  edges of 20- points: 227 games, promised 17.7, delivered 13.4 [7.6, 19.0]
+
+B: draft score +0.01146 (current +0.00823, x1.39), gain +0.00323 [+0.00182, +0.00471], 9832 games, draft sd 8.6 points
+  better teams: gain +0.00312 [+0.00169, +0.00463]
+  same series, 520 split pairs, current: size x0.61 ± 0.20 (1 = right, 0 = worthless), log loss gain +0.0055 ± 0.0097
+  same series, 520 split pairs, B: size x0.78 ± 0.20 (1 = right, 0 = worthless), log loss gain +0.0144 ± 0.0098
+  edges of 0-5 points: 4263 games, promised 2.0, delivered 1.8 [0.5, 3.3]
+  edges of 5-10 points: 3146 games, promised 5.8, delivered 5.3 [3.7, 6.9]
+  edges of 10-20 points: 2240 games, promised 10.7, delivered 11.9 [10.1, 13.7]
+  edges of 20- points: 183 games, promised 17.6, delivered 10.5 [3.9, 17.1]
+
+A: gain with the current term's team slopes +0.00353 [+0.00204, +0.00511]
+B: gain with the current term's team slopes +0.00325 [+0.00183, +0.00475]
+same series with all pairs (series_all.py: score.py's own check misses series played while other games ran)
+  all 2059 split pairs, current: size x0.84 ± 0.10, log loss gain +0.0170 ± 0.0048
+  all 2059 split pairs, A: size x0.96 ± 0.10, log loss gain +0.0249 ± 0.0050, over the first +0.0079 [+0.0021, +0.0137]
+  all 2059 split pairs, B: size x0.97 ± 0.10, log loss gain +0.0243 ± 0.0049, over the first +0.0074 [+0.0018, +0.0130]
+
+Pass rule:
+A: PASSES | 1. interval of the gain above 0 (from +0.00202): yes | 2. better teams above 0 (+0.00338): yes | 3. split pairs not clearly worse (interval up to +0.0137), edges of 10 to 20 not clearly overpromised (10.9 promised, delivered up to 13.6): yes
+B: PASSES | 1. interval of the gain above 0 (from +0.00182): yes | 2. better teams above 0 (+0.00312): yes | 3. split pairs not clearly worse (interval up to +0.0130), edges of 10 to 20 not clearly overpromised (10.7 promised, delivered up to 13.7): yes

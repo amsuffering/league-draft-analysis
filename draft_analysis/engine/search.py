@@ -41,12 +41,16 @@ from draft_analysis.engine.endgame import Draft, final_roles, lineups, open_role
 from draft_analysis.engine.endgame import recommend as endgame_recommend
 from draft_analysis.data.ingest import ROLES
 from draft_analysis.engine.scorer import KAPPA, LOW_DATA, PENALTY, RARE_LATELY, Scorer, data_label
+from draft_analysis.engine.strength_table import PAIRS
 
 ORDER = ([("F", "ban"), ("S", "ban")] * 3 + [("F", "pick"), ("S", "pick"), ("S", "pick"), ("F", "pick"), ("F", "pick"), ("S", "pick")]
          + [("S", "ban"), ("F", "ban")] * 2 + [("S", "pick"), ("F", "pick"), ("F", "pick"), ("S", "pick")])
 PHASE2_BANS, ENDGAME_START = 12, 16  # positions in ORDER
 PASS = -1  # a ban that removes nothing that matters (or a missed ban)
-DEPTH, WIDTH, ROOT = 2, 12, 20  # phase-1 search: moves looked ahead, replies tried, moves tried (see calibrate)
+# Phase-1 search: moves looked ahead, replies tried, moves tried (see calibrate). One move more with the pairs from the final stats
+# (DRAFT_PAIRS=stats): strong duos and counters are worth more there, and at 2 the value jumped when one came into sight (over 2 points
+# at 2 of 66 decisions, at 3 never). 0.3 s per decision (draft_hunt/r88.py on the branch)
+DEPTH, WIDTH, ROOT = 3 if PAIRS == "stats" else 2, 12, 20
 # The last two bans look one move further, so they see the enemy answer the first pick. Without it the value dropped by ~1.3 points at
 # these bans once matchups and themes counted in full, and 26% of drafts had a step over 2 points (7% with it, 22% since the ratings
 # changed on 2026-12-25, spread over all steps). Judged one move
