@@ -167,7 +167,7 @@ The steps, on April 2024 to December 2025:
 <details>
 <summary>Champion scaling</summary>
 
-December 2026. [Experiment log](scaling/log.md) · [Champion list](scaling/champion_scaling.csv)
+December 2026. [Experiment log](scaling/log.md)
 These experiments stayed outside the tool.
 
 I asked whether knowing when a champion is strong would help at draft time.

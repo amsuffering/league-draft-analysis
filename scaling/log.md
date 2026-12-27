@@ -74,4 +74,4 @@ Edge at a length = the sum over blue's champions minus red's of (curve minus str
 | 21 | the list with every pair of the draft taken out (`with_pairs.py`) | correlation 0.998, typical change 0.2 points, largest 1.0 (Taliyah jng) | it's the champion, not its partners or opponents |
 
 **Count.** Part 1: 8 variants of the measure and its checks, none chosen by looking at champion names. Part 2: 6 ideas in SoloQ, 4 runs on pro games, no other settings tried. "Would it be true": the registered version and one more (row 18).
-Nothing from 2026 pro games was read for a result; the list in `champion_scaling.csv` uses SoloQ games of 2026, the pro tests only SoloQ games from before their month (or before 2026, where it says read back).
+Nothing from 2026 pro games was read for a result; the champion list (`data/scaling/champion_scaling.csv`, not in the repo) uses SoloQ games of 2026, the pro tests only SoloQ games from before their month (or before 2026, where it says read back).
