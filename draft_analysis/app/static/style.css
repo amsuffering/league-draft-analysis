@@ -340,3 +340,4 @@ dialog .data-row {padding-inline:10px}
 .alert span {white-space:nowrap}
 .inline {display:inline;color:inherit;font:inherit;text-decoration:underline}
 .inline:hover {color:var(--mint)}
+footer { padding-block: 16px 24px; font-size: 12px; opacity: .6; }

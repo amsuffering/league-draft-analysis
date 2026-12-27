@@ -165,5 +165,7 @@ games from October 31, 2026 onward.
 
 ## Data and legal note
 
-Pro game data comes from Oracle's Elixir. Riot Games does not endorse this project.
-League of Legends is a trademark of Riot Games.
+Pro game data comes from [Oracle's Elixir](https://oracleselixir.com/tools/downloads), collected and
+released by Tim Sevenhuysen. Champion portraits come from Riot's Data Dragon.
+
+This is a free fan project. League Draft Analysis isn't endorsed by Riot Games and doesn't reflect the views or opinions of Riot Games or anyone officially involved in producing or managing Riot Games properties. Riot Games, and all associated properties are trademarks or registered trademarks of Riot Games, Inc.
